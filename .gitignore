@@ -1,0 +1,26 @@
+# Build output
+build/
+*.class
+*.jar
+!lib/*.jar
+
+# Test output files
+*.collinearity
+*.html
+*.gene_type
+*_sorted.gene_type
+*_cpp.*
+*_java.*
+
+# IDE files
+.idea/
+.vscode/
+*.iml
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.log
