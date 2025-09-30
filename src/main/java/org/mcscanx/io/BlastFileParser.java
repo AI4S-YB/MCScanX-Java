@@ -61,16 +61,20 @@ public class BlastFileParser {
         }
         
         System.out.println("Total BLAST records processed: " + blastMap.size());
-        
+
         // 精确复制C++逻辑：按特定顺序处理blast_map条目
         System.out.println("Generating BLAST list");
         blastRecords = new ArrayList<>(blastMap.size());
         int pairId = 0;
-        
+
         // 按键排序以确保一致的处理顺序
+        long sortStart = System.currentTimeMillis();
         List<Map.Entry<String, Double>> sortedEntries = new ArrayList<>(blastMap.entrySet());
         sortedEntries.sort(Map.Entry.comparingByKey());
-        
+        long sortEnd = System.currentTimeMillis();
+        System.out.println("      [TIMING] Sorting " + sortedEntries.size() + " entries: " + (sortEnd-sortStart) + "ms");
+
+        long processStart = System.currentTimeMillis();
         for (Map.Entry<String, Double> entry : sortedEntries) {
             String[] genes = entry.getKey().split("&");
             String gene1 = genes[0];
@@ -127,7 +131,9 @@ public class BlastFileParser {
             
             blastRecords.add(record);
         }
-        
+        long processEnd = System.currentTimeMillis();
+        System.out.println("      [TIMING] Processing entries: " + (processEnd-processStart) + "ms");
+
         System.out.println("Valid gene pairs after GFF filtering: " + blastRecords.size());
         return blastRecords;
     }
