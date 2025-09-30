@@ -1,0 +1,14 @@
+Reading BLAST file and pre-processing
+Generating BLAST list
+54980 matches imported (40847 discarded)
+15 pairwise comparisons
+201 alignments generated
+Pairwise collinear blocks written to data/at.collinearity [0.663 seconds elapsed]
+Tandem pairs written to data/at.tandem
+Writing multiple syntenic blocks to HTML files
+at1.html
+at2.html
+at3.html
+at4.html
+at5.html
+Done! [2.097 seconds elapsed]

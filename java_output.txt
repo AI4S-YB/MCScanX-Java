@@ -1,0 +1,40 @@
+Duplicate Gene Classifier - Java Implementation
+MCScanX - Java Implementation
+Reading input files...
+Reading GFF file
+Total genes loaded: 27169
+Chromosomes found: [at4, at3, at5, at2, at1]
+Reading BLAST file and pre-processing
+Total BLAST records processed: 55171
+Generating BLAST list
+Valid gene pairs after GFF filtering: 54980
+Finding syntenic blocks...
+15 pairwise comparisons
+Processing molecule pair: at1&at1 (4151 matches)
+Processing molecule pair: at1&at2 (3338 matches)
+Processing molecule pair: at1&at3 (4178 matches)
+Processing molecule pair: at1&at4 (3293 matches)
+Processing molecule pair: at1&at5 (4895 matches)
+Processing molecule pair: at2&at2 (1374 matches)
+Processing molecule pair: at2&at3 (2702 matches)
+Processing molecule pair: at2&at4 (2127 matches)
+Processing molecule pair: at2&at5 (2909 matches)
+Processing molecule pair: at3&at3 (2295 matches)
+Processing molecule pair: at3&at4 (2324 matches)
+Processing molecule pair: at3&at5 (4209 matches)
+Processing molecule pair: at4&at4 (1574 matches)
+Processing molecule pair: at4&at5 (2984 matches)
+Processing molecule pair: at5&at5 (2984 matches)
+Writing output files...
+Analysis complete!
+Found 213 syntenic blocks
+Gene type classification written to: ./program/MCScanX-master/data/at.gene_type
+
+Gene Classification Statistics:
+===============================
+singleton :   5298 ( 19.5%)
+dispersed :  10418 ( 38.3%)
+proximal  :   1036 (  3.8%)
+tandem    :   2968 ( 10.9%)
+segmental :   7449 ( 27.4%)
+Total     :  27169
