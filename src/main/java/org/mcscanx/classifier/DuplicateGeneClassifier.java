@@ -2,6 +2,10 @@ package org.mcscanx.classifier;
 
 import org.mcscanx.MCScanX;
 import org.mcscanx.core.*;
+import org.mcscanx.config.InputFiles;
+import org.mcscanx.cli.CommandLineParser;
+import org.mcscanx.config.OutputOptions;
+import org.mcscanx.io.GffFileParser;
 
 import java.io.FileWriter;
 import java.io.IOException;
@@ -24,22 +28,42 @@ public class DuplicateGeneClassifier {
         this.geneClassification = new HashMap<>();
     }
     
-    public void classify(String prefix) throws IOException {
+    /**
+     * Performs gene classification using flexible file configuration
+     * 
+     * @param inputFiles Input file configuration
+     * @param outputOptions Output configuration options
+     * @throws IOException if file I/O operations fail
+     */
+    public void classify(InputFiles inputFiles, OutputOptions outputOptions) throws IOException {
         System.out.println("Duplicate Gene Classifier - Java Implementation");
         
+        // Run MCScanX analysis with the provided files
         MCScanX mcscanx = new MCScanX();
         mcscanx.setParameters(params);
         mcscanx.setPairwiseOnly(true);
-        mcscanx.run(prefix);
         
+        // Create output options for MCScanX (we only need the data, not the files)
+        OutputOptions mcscanxOutput = OutputOptions.builder()
+            .collinearityFile("temp.collinearity") // temporary, won't be used
+            .generateHtml(false)
+            .build();
+        
+        mcscanx.run(inputFiles, mcscanxOutput);
+        
+        // Extract the data directly from MCScanX
         try {
             java.lang.reflect.Field geneMapField = mcscanx.getClass().getDeclaredField("geneMap");
             geneMapField.setAccessible(true);
-            this.geneMap = (Map<String, Gene>) geneMapField.get(mcscanx);
+            @SuppressWarnings("unchecked")
+            Map<String, Gene> tempGeneMap = (Map<String, Gene>) geneMapField.get(mcscanx);
+            this.geneMap = tempGeneMap;
             
             java.lang.reflect.Field blastRecordsField = mcscanx.getClass().getDeclaredField("blastRecords");
             blastRecordsField.setAccessible(true);
-            this.blastRecords = (List<BlastRecord>) blastRecordsField.get(mcscanx);
+            @SuppressWarnings("unchecked")
+            List<BlastRecord> tempBlastRecords = (List<BlastRecord>) blastRecordsField.get(mcscanx);
+            this.blastRecords = tempBlastRecords;
             
             this.segments = mcscanx.getSegments();
         } catch (Exception e) {
@@ -47,22 +71,427 @@ public class DuplicateGeneClassifier {
         }
         
         performClassification();
-        writeGeneTypeFile(prefix + ".gene_type");
+        writeGeneTypeFile(outputOptions.getGeneTypeFile());
         
         printStatistics();
     }
     
+    /**
+     * Performs gene classification using existing MCScanX results (collinearity only - limited classification)
+     * This method only classifies genes as singleton or segmental, missing dispersed/proximal/tandem types.
+     * Use the overloaded method with BLAST file for complete classification.
+     * 
+     * @param gffFile Path to GFF file containing gene positions
+     * @param collinearityFile Path to existing .collinearity file from MCScanX
+     * @param geneTypeFile Path for gene type classification output
+     * @throws IOException if file I/O operations fail
+     */
+    public void classifyFromMCScanXResults(String gffFile, String collinearityFile, String geneTypeFile) throws IOException {
+        System.out.println("Duplicate Gene Classifier - Using Existing MCScanX Results (Collinearity Only)");
+        System.out.println("WARNING: This method only classifies singleton and segmental types. For complete classification including dispersed/proximal/tandem, use the method with BLAST file.");
+        
+        // Load gene information from GFF
+        System.out.println("Loading gene information from GFF file...");
+        long t1 = System.currentTimeMillis();
+        this.geneMap = GffFileParser.parseGffFile(gffFile);
+        long t2 = System.currentTimeMillis();
+        System.out.println("    [TIMING] GFF parsing: " + (t2-t1) + "ms");
+        
+        // Assign gene IDs (same as MCScanX does)
+        long t3 = System.currentTimeMillis();
+        assignGeneIds();
+        long t4 = System.currentTimeMillis();
+        System.out.println("    [TIMING] Gene ID assignment: " + (t4-t3) + "ms");
+        
+        // Parse collinearity file to extract synteny blocks and BLAST records
+        System.out.println("Parsing collinearity file...");
+        long t5 = System.currentTimeMillis();
+        parseCollinearityFile(collinearityFile);
+        long t6 = System.currentTimeMillis();
+        System.out.println("    [TIMING] Collinearity parsing: " + (t6-t5) + "ms");
+        
+        // Perform classification
+        System.out.println("Performing gene classification...");
+        long t7 = System.currentTimeMillis();
+        performClassification();
+        long t8 = System.currentTimeMillis();
+        System.out.println("    [TIMING] Classification: " + (t8-t7) + "ms");
+        
+        // Write results
+        writeGeneTypeFile(geneTypeFile);
+        
+        long totalTime = System.currentTimeMillis() - t1;
+        System.out.println("Classification complete! Total time: " + totalTime + "ms");
+        printStatistics();
+    }
+    
+    /**
+     * Performs complete gene classification using existing MCScanX results with BLAST data
+     * This method provides complete classification including all types: singleton, dispersed, proximal, tandem, segmental
+     * 
+     * @param gffFile Path to GFF file containing gene positions
+     * @param blastFile Path to BLAST file (.blast) containing gene similarity data
+     * @param collinearityFile Path to existing .collinearity file from MCScanX
+     * @param geneTypeFile Path for gene type classification output
+     * @throws IOException if file I/O operations fail
+     */
+    public void classifyFromMCScanXResults(String gffFile, String blastFile, String collinearityFile, String geneTypeFile) throws IOException {
+        System.out.println("Duplicate Gene Classifier - Using Existing MCScanX Results with BLAST Data");
+        
+        // Load gene information from GFF
+        System.out.println("Loading gene information from GFF file...");
+        long t1 = System.currentTimeMillis();
+        this.geneMap = GffFileParser.parseGffFile(gffFile);
+        long t2 = System.currentTimeMillis();
+        System.out.println("    [TIMING] GFF parsing: " + (t2-t1) + "ms");
+        
+        // Assign gene IDs (same as MCScanX does)
+        long t3 = System.currentTimeMillis();
+        assignGeneIds();
+        long t4 = System.currentTimeMillis();
+        System.out.println("    [TIMING] Gene ID assignment: " + (t4-t3) + "ms");
+        
+        // Load BLAST data for complete classification
+        System.out.println("Loading BLAST similarity data...");
+        long t5 = System.currentTimeMillis();
+        this.blastRecords = loadBlastRecords(blastFile);
+        long t6 = System.currentTimeMillis();
+        System.out.println("    [TIMING] BLAST loading: " + (t6-t5) + "ms");
+        System.out.println("    Loaded " + blastRecords.size() + " BLAST records");
+        
+        // Parse collinearity file to extract synteny blocks
+        System.out.println("Parsing collinearity file for synteny blocks...");
+        long t7 = System.currentTimeMillis();
+        parseCollinearityForSegments(collinearityFile);
+        long t8 = System.currentTimeMillis();
+        System.out.println("    [TIMING] Collinearity parsing: " + (t8-t7) + "ms");
+        
+        // Perform classification
+        System.out.println("Performing complete gene classification...");
+        long t9 = System.currentTimeMillis();
+        performClassification();
+        long t10 = System.currentTimeMillis();
+        System.out.println("    [TIMING] Classification: " + (t10-t9) + "ms");
+        
+        // Write results
+        writeGeneTypeFile(geneTypeFile);
+        
+        long totalTime = System.currentTimeMillis() - t1;
+        System.out.println("Classification complete! Total time: " + totalTime + "ms");
+        printStatistics();
+    }
+    
+    /**
+     * Performs gene classification using existing MCScanX results with flexible configuration
+     * 
+     * @param inputFiles Input file configuration (gffFile, collinearityFile, and optionally similarityFile)
+     * @param outputOptions Output configuration options (geneTypeFile)
+     * @throws IOException if file I/O operations fail
+     */
+    public void classifyFromMCScanXResults(InputFiles inputFiles, OutputOptions outputOptions) throws IOException {
+        if (inputFiles.getCollinearityFile() == null) {
+            throw new IllegalArgumentException("Collinearity file must be specified in InputFiles for this method");
+        }
+        if (outputOptions.getGeneTypeFile() == null) {
+            throw new IllegalArgumentException("Gene type output file must be specified in OutputOptions");
+        }
+        
+        // Check if BLAST/similarity file is provided for complete classification
+        if (inputFiles.getSimilarityFile() != null) {
+            // Complete classification with BLAST data
+            classifyFromMCScanXResults(
+                inputFiles.getGffFile(), 
+                inputFiles.getSimilarityFile(),
+                inputFiles.getCollinearityFile(), 
+                outputOptions.getGeneTypeFile()
+            );
+        } else {
+            // Limited classification without BLAST data (singleton and segmental only)
+            classifyFromMCScanXResults(
+                inputFiles.getGffFile(), 
+                inputFiles.getCollinearityFile(), 
+                outputOptions.getGeneTypeFile()
+            );
+        }
+    }
+    
+    /**
+     * Performs gene classification using prefix-based file naming (legacy interface)
+     * 
+     * @param prefix The file prefix for input files
+     * @throws IOException if file I/O operations fail
+     */
+    public void classify(String prefix) throws IOException {
+        // Convert prefix to new format for backward compatibility
+        InputFiles inputFiles = InputFiles.builder()
+            .gffFile(prefix + ".gff")
+            .similarityFile(prefix + ".blast")
+            .build();
+            
+        OutputOptions outputOptions = OutputOptions.builder()
+            .geneTypeFile(prefix + ".gene_type")
+            .build();
+            
+        classify(inputFiles, outputOptions);
+    }
+    
+    /**
+     * Loads BLAST records from a BLAST file
+     * 
+     * @param blastFile Path to the BLAST file
+     * @return List of BlastRecord objects
+     * @throws IOException if file reading fails
+     */
+    private List<BlastRecord> loadBlastRecords(String blastFile) throws IOException {
+        List<BlastRecord> records = new ArrayList<>();
+        
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(blastFile))) {
+            String line;
+            int pairIdCounter = 0;
+            
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                
+                // Parse BLAST line: gene1	gene2	identity	alignment_length	mismatches	gap_opens	q_start	q_end	s_start	s_end	evalue	bit_score
+                String[] parts = line.split("\\t");
+                if (parts.length >= 11) {
+                    String gene1 = parts[0].trim();
+                    String gene2 = parts[1].trim();
+                    double eValue;
+                    
+                    try {
+                        eValue = Double.parseDouble(parts[10].trim());
+                    } catch (NumberFormatException e) {
+                        continue; // Skip invalid e-value entries
+                    }
+                    
+                    // Check if both genes exist in our gene map
+                    Gene g1 = geneMap.get(gene1);
+                    Gene g2 = geneMap.get(gene2);
+                    
+                    if (g1 != null && g2 != null && eValue <= params.getEValue()) {
+                        BlastRecord record = new BlastRecord();
+                        record.setPairId(pairIdCounter++);
+                        record.setGene1(gene1);
+                        record.setGene2(gene2);
+                        record.setScore(eValue);
+                        record.setMolPair(g1.getMol() + "&" + g2.getMol());
+                        
+                        records.add(record);
+                    }
+                }
+            }
+        }
+        
+        return records;
+    }
+    
+    /**
+     * Parses a collinearity file to extract only synteny blocks (segments) without creating BLAST records
+     * This is used when BLAST data is loaded separately
+     * 
+     * @param collinearityFile Path to the collinearity file
+     * @throws IOException if file reading fails
+     */
+    private void parseCollinearityForSegments(String collinearityFile) throws IOException {
+        this.segments = new ArrayList<>();
+        
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(collinearityFile))) {
+            String line;
+            Segment currentSegment = null;
+            
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+                
+                if (line.isEmpty() || (line.startsWith("#") && !line.startsWith("## Alignment"))) {
+                    continue;
+                }
+                
+                if (line.startsWith("## Alignment")) {
+                    // Parse segment header: ## Alignment 0: score=85.0 e_value=1.23e-02 N=5 at1&at2 plus
+                    currentSegment = parseSegmentHeader(line);
+                    if (currentSegment != null) {
+                        segments.add(currentSegment);
+                    }
+                } else if (line.matches("\\d+-\\s*\\d+:.*")) {
+                    // Parse gene pair line: "  0-  0:	AT1G17240	AT1G72300	1.00e+00"
+                    if (currentSegment != null) {
+                        String[] parts = line.split("\\t");
+                        if (parts.length >= 3) {
+                            String gene1 = parts[1].trim();
+                            String gene2 = parts[2].trim();
+                            
+                            // Find corresponding BLAST record and add its pair ID to the segment
+                            for (BlastRecord record : blastRecords) {
+                                if (record.getGene1().equals(gene1) && record.getGene2().equals(gene2)) {
+                                    currentSegment.getPairIds().add(record.getPairId());
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        
+        System.out.println("Parsed " + segments.size() + " syntenic blocks");
+    }
+    
+    /**
+     * Parses a collinearity file to extract synteny blocks and gene pairs (creates BLAST records from collinearity data)
+     * This is used when only collinearity file is available, without separate BLAST file
+     * 
+     * @param collinearityFile Path to the collinearity file
+     * @throws IOException if file reading fails
+     */
+    private void parseCollinearityFile(String collinearityFile) throws IOException {
+        this.blastRecords = new ArrayList<>();
+        this.segments = new ArrayList<>();
+        
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(collinearityFile))) {
+            String line;
+            Segment currentSegment = null;
+            int pairIdCounter = 0;
+            
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+                
+                if (line.isEmpty() || (line.startsWith("#") && !line.startsWith("## Alignment"))) {
+                    continue;
+                }
+                
+                if (line.startsWith("## Alignment")) {
+                    // Parse segment header: ## Alignment 0: score=85.0 e_value=1.23e-02 N=5 at1&at2 plus
+                    currentSegment = parseSegmentHeader(line);
+                    if (currentSegment != null) {
+                        segments.add(currentSegment);
+                    }
+                } else if (line.matches("\\d+-\\s*\\d+:.*")) {
+                    // Parse gene pair line: "  0-  0:	AT1G17240	AT1G72300	1.00e+00"
+                    if (currentSegment != null) {
+                        BlastRecord record = parseGenePairLine(line, pairIdCounter++);
+                        if (record != null) {
+                            blastRecords.add(record);
+                            currentSegment.getPairIds().add(record.getPairId());
+                        }
+                    }
+                }
+            }
+        }
+        
+        System.out.println("Parsed " + segments.size() + " syntenic blocks with " + blastRecords.size() + " gene pairs");
+    }
+    
+    /**
+     * Parses a segment header line
+     */
+    private Segment parseSegmentHeader(String line) {
+        try {
+            // ## Alignment 0: score=85.0 e_value=1.23e-02 N=5 at1&at2 plus
+            String[] parts = line.split("\\s+");
+            
+            int index = -1;
+            double score = 0.0;
+            double eValue = 0.0;
+            int size = 0;
+            String molPair = "";
+            boolean sameStrand = true;
+            
+            for (String part : parts) {
+                if (part.contains(":")) {
+                    String indexStr = part.split(":")[0];
+                    try {
+                        index = Integer.parseInt(indexStr);
+                    } catch (NumberFormatException e) {
+                        // Ignore
+                    }
+                } else if (part.startsWith("score=")) {
+                    try {
+                        score = Double.parseDouble(part.substring(6));
+                    } catch (NumberFormatException e) {
+                        // Ignore
+                    }
+                } else if (part.startsWith("e_value=")) {
+                    try {
+                        eValue = Double.parseDouble(part.substring(8));
+                    } catch (NumberFormatException e) {
+                        // Ignore
+                    }
+                } else if (part.startsWith("N=")) {
+                    try {
+                        size = Integer.parseInt(part.substring(2));
+                    } catch (NumberFormatException e) {
+                        // Ignore
+                    }
+                } else if (part.contains("&")) {
+                    molPair = part;
+                } else if (part.equals("minus")) {
+                    sameStrand = false;
+                }
+            }
+            
+            Segment segment = new Segment();
+            segment.setIndex(index);
+            segment.setScore(score);
+            segment.setEValue(eValue);
+            segment.setMolPair(molPair);
+            segment.setSameStrand(sameStrand);
+            
+            return segment;
+            
+        } catch (Exception e) {
+            System.err.println("Error parsing segment header: " + line);
+            return null;
+        }
+    }
+    
+    /**
+     * Parses a gene pair line
+     */
+    private BlastRecord parseGenePairLine(String line, int pairId) {
+        try {
+            // 0-  0:	AT1G01030	AT2G01008	1.00e-10
+            String[] parts = line.split("\\t");
+            if (parts.length >= 4) {
+                String gene1 = parts[1].trim();
+                String gene2 = parts[2].trim();
+                double eValue = Double.parseDouble(parts[3].trim());
+                
+                Gene g1 = geneMap.get(gene1);
+                Gene g2 = geneMap.get(gene2);
+                
+                if (g1 != null && g2 != null) {
+                    BlastRecord record = new BlastRecord();
+                    record.setPairId(pairId);
+                    record.setGene1(gene1);
+                    record.setGene2(gene2);
+                    record.setScore(eValue);
+                    record.setMolPair(g1.getMol() + "&" + g2.getMol());
+                    
+                    return record;
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("Error parsing gene pair line: " + line);
+        }
+        
+        return null;
+    }
+    
     private void performClassification() {
-        // 关键修复：只使用原始C++算法，不使用其他自定义算法
-        // 为基因分配连续的ID，用于计算相对距离
+        // Key fix: Only use original C++ algorithm, not other custom algorithms
+        // Assign consecutive IDs to genes for calculating relative distances
         assignGeneIds();
         
-        // 使用原始C++算法的分类顺序和逻辑
+        // Use classification order and logic from original C++ algorithm
         classifyGenesUsingOriginalAlgorithm();
     }
     
     private void assignGeneIds() {
-        // 关键修复：精确复制C++程序在cmpt_duptype()开始时的基因ID分配
+        // Key fix: Precisely copy C++ program's gene ID assignment at the start of cmpt_duptype()
         // C++: i=0; geneSet::const_iterator it7=allg.begin(); for (; it7!=allg.end(); it7++) { (*it7)->gene_id=i; i++; }
         
         List<Gene> allGenes = new ArrayList<>(geneMap.values());
@@ -74,7 +503,7 @@ public class DuplicateGeneClassifier {
             String name1 = g1.getName();
             String name2 = g2.getName();
             
-            // 精确复制C++ geneCmp逻辑：bool operator() (const Gene_feat *a, const Gene_feat *b) const
+            // Precisely copy C++ geneCmp logic: bool operator() (const Gene_feat *a, const Gene_feat *b) const
             // return (a->mol == b->mol && a->mid < b->mid) || a->mol < b->mol || 
             //        (a->mol == b->mol && a->mid == b->mid && a->name.compare(b->name)<0);
             if (mol1.equals(mol2) && mid1 < mid2) return -1;
@@ -94,21 +523,21 @@ public class DuplicateGeneClassifier {
     }
     
     private void classifyGenesUsingOriginalAlgorithm() {
-        // 精确复制C++程序中的cmpt_duptype()函数逻辑
+        // Precisely copy cmpt_duptype() function logic from C++ program
         
-        // 步骤1：初始化所有基因的tandem值为0
+        // Step 1: Initialize all genes' tandem value to 0
         Map<String, Integer> geneTypes = new HashMap<>();
         for (String geneName : geneMap.keySet()) {
             geneTypes.put(geneName, 0);
         }
         
-        // 步骤2：遍历所有BLAST匹配，实现与C++完全一致的逻辑
+        // Step 2: Iterate through all BLAST matches, implement logic fully consistent with C++
         for (BlastRecord record : blastRecords) {
             Gene gene1 = geneMap.get(record.getGene1());
             Gene gene2 = geneMap.get(record.getGene2());
             
             if (gene1 != null && gene2 != null) {
-                // C++逻辑：if(gene_more[it8->second.gene_id].tandem<1) gene_more[it8->second.gene_id].tandem=1;
+                // C++ logic: if(gene_more[it8->second.gene_id].tandem<1) gene_more[it8->second.gene_id].tandem=1;
                 if (geneTypes.get(gene1.getName()) < 1) {
                     geneTypes.put(gene1.getName(), 1);
                 }
@@ -116,11 +545,11 @@ public class DuplicateGeneClassifier {
                     geneTypes.put(gene2.getName(), 1);
                 }
                 
-                // C++逻辑：if (fabs(it8->second.gene_id-it9->second.gene_id)<N_PROXIMAL&&it8->second.mol==it9->second.mol)
+                // C++ logic: if (fabs(it8->second.gene_id-it9->second.gene_id)<N_PROXIMAL&&it8->second.mol==it9->second.mol)
                 if (Math.abs(gene1.getGeneId() - gene2.getGeneId()) < params.getNProximal() && 
                     gene1.getMol().equals(gene2.getMol())) {
                     
-                    // C++逻辑：if(gene_more[it8->second.gene_id].tandem<2) gene_more[it8->second.gene_id].tandem=2;
+                    // C++ logic: if(gene_more[it8->second.gene_id].tandem<2) gene_more[it8->second.gene_id].tandem=2;
                     if (geneTypes.get(gene1.getName()) < 2) {
                         geneTypes.put(gene1.getName(), 2);
                     }
@@ -128,7 +557,7 @@ public class DuplicateGeneClassifier {
                         geneTypes.put(gene2.getName(), 2);
                     }
                     
-                    // C++逻辑：if (fabs(it8->second.gene_id-it9->second.gene_id)==1)
+                    // C++ logic: if (fabs(it8->second.gene_id-it9->second.gene_id)==1)
                     if (Math.abs(gene1.getGeneId() - gene2.getGeneId()) == 1) {
                         geneTypes.put(gene1.getName(), 3);
                         geneTypes.put(gene2.getName(), 3);
@@ -137,8 +566,8 @@ public class DuplicateGeneClassifier {
             }
         }
         
-        // 步骤3：处理语法共线性块，设为4 (segmental) - 优先级最高
-        // C++逻辑：gene_more[it8->second.gene_id].tandem=4; (无条件覆盖)
+        // Step 3: Process syntenic blocks, set to 4 (segmental) - highest priority
+        // C++ logic: gene_more[it8->second.gene_id].tandem=4; (unconditional override)
         for (Segment segment : segments) {
             for (int pairId : segment.getPairIds()) {
                 BlastRecord record = findBlastRecordByPairId(pairId);
@@ -149,7 +578,7 @@ public class DuplicateGeneClassifier {
             }
         }
         
-        // 转换为Java枚举类型
+        // Convert to Java enum types
         for (Map.Entry<String, Integer> entry : geneTypes.entrySet()) {
             DuplicateType type = DuplicateType.fromCode(entry.getValue());
             geneClassification.put(entry.getKey(), type);
@@ -287,12 +716,12 @@ public class DuplicateGeneClassifier {
         return partners != null && partners.contains(gene2);
     }
     
-    // 优化：使用HashMap缓存PairId到BlastRecord的映射
+    // Optimization: Use HashMap to cache PairId to BlastRecord mapping
     private Map<Integer, BlastRecord> blastRecordCache = new HashMap<>();
     
     private BlastRecord findBlastRecordByPairId(int pairId) {
         if (blastRecordCache.isEmpty()) {
-            // 构建缓存
+            // Build cache
             for (BlastRecord record : blastRecords) {
                 blastRecordCache.put(record.getPairId(), record);
             }
@@ -300,20 +729,22 @@ public class DuplicateGeneClassifier {
         return blastRecordCache.get(pairId);
     }
     
-    private void writeGeneTypeFile(String filename) throws IOException {
-        try (PrintWriter writer = new PrintWriter(new FileWriter(filename))) {
-            writer.println("Gene\tgene_type");
+    private void writeGeneTypeFile(String geneTypeFile) throws IOException {
+        try (PrintWriter writer = new PrintWriter(new FileWriter(geneTypeFile))) {
+            // Write header with three columns
+            writer.println("Gene\tgene_type\ttype_name");
             
             List<String> sortedGenes = new ArrayList<>(geneMap.keySet());
             Collections.sort(sortedGenes);
             
             for (String geneName : sortedGenes) {
                 DuplicateType type = geneClassification.get(geneName);
-                writer.printf("%s\t%d%n", geneName, type.getCode());
+                // Write gene name, numeric code, and descriptive name
+                writer.printf("%s\t%d\t%s%n", geneName, type.getCode(), type.getDescription());
             }
         }
         
-        System.out.println("Gene type classification written to: " + filename);
+        System.out.println("Gene type classification written to: " + geneTypeFile);
     }
     
     private void printStatistics() {
@@ -349,61 +780,26 @@ public class DuplicateGeneClassifier {
     }
     
     public static void main(String[] args) {
-        if (args.length == 0) {
-            printHelp();
-            return;
-        }
-        
-        DuplicateGeneClassifier classifier = new DuplicateGeneClassifier();
-        SyntenyParameters params = new SyntenyParameters();
-        
-        String prefix = args[0];
-        
-        for (int i = 1; i < args.length; i++) {
-            String arg = args[i];
-            if (arg.equals("-h")) {
-                printHelp();
-                return;
-            } else if (arg.equals("-k") && i + 1 < args.length) {
-                params.setMatchScore(Integer.parseInt(args[++i]));
-            } else if (arg.equals("-g") && i + 1 < args.length) {
-                params.setGapPenalty(Integer.parseInt(args[++i]));
-            } else if (arg.equals("-s") && i + 1 < args.length) {
-                params.setMatchSize(Integer.parseInt(args[++i]));
-            } else if (arg.equals("-e") && i + 1 < args.length) {
-                params.setEValue(Double.parseDouble(args[++i]));
-            } else if (arg.equals("-m") && i + 1 < args.length) {
-                params.setMaxGaps(Integer.parseInt(args[++i]));
-            } else if (arg.equals("-n") && i + 1 < args.length) {
-                params.setNProximal(Integer.parseInt(args[++i]));
-            }
-        }
-        
-        classifier.setParameters(params);
-        
         try {
-            classifier.classify(prefix);
+            CommandLineParser.ParsedArgs parsedArgs = CommandLineParser.parseClassifierArgs(args);
+            
+            if (parsedArgs.isShowHelp()) {
+                CommandLineParser.printClassifierHelp();
+                return;
+            }
+            
+            DuplicateGeneClassifier classifier = new DuplicateGeneClassifier();
+            classifier.setParameters(parsedArgs.getParameters());
+            
+            classifier.classify(parsedArgs.getInputFiles(), parsedArgs.getOutputOptions());
+            
+        } catch (IllegalArgumentException e) {
+            System.err.println("Error: " + e.getMessage());
+            System.err.println();
+            CommandLineParser.printClassifierHelp();
         } catch (Exception e) {
             System.err.println("Error: " + e.getMessage());
             e.printStackTrace();
         }
-    }
-    
-    private static void printHelp() {
-        System.out.println("Duplicate Gene Classifier - Java Implementation");
-        System.out.println();
-        System.out.println("Usage: java -cp . org.mcscanx.classifier.DuplicateGeneClassifier prefix_fn [options]");
-        System.out.println();
-        System.out.println("Options:");
-        System.out.println("  -k MATCH_SCORE    final score=MATCH_SCORE+NUM_GAPS*GAP_PENALTY (default: 50)");
-        System.out.println("  -g GAP_PENALTY    gap penalty (default: -1)");
-        System.out.println("  -s MATCH_SIZE     number of genes required to call synteny (default: 5)");
-        System.out.println("  -e E_VALUE        alignment significance (default: 1e-05)");
-        System.out.println("  -m MAX_GAPS       maximum gaps allowed (default: 20)");
-        System.out.println("  -n N_PROXIMAL     maximum distance (# of genes) to call proximal (default: 10)");
-        System.out.println("  -h                print this help");
-        System.out.println();
-        System.out.println("Output:");
-        System.out.println("  0 = singleton, 1 = dispersed, 2 = proximal, 3 = tandem, 4 = segmental");
     }
 }
