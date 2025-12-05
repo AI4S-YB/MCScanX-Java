@@ -31,9 +31,9 @@ public class GffFileParser {
                 
                 String chromosome = fields[0];
                 String geneName = fields[1];
-                // 关键修复：C++程序只使用第3列作为mid位置，而不是计算平均值
-                // C++: gf.mid = atoi(word.c_str()); (word是第3列)
-                int midPosition = Integer.parseInt(fields[2]); // 直接使用startPos，与C++一致
+                // Key fix: C++ program only uses column 3 as mid position, not average calculation
+                // C++: gf.mid = atoi(word.c_str()); (word is column 3)
+                int midPosition = Integer.parseInt(fields[2]); // Use startPos directly, consistent with C++
                 
                 Gene gene = new Gene(geneName, chromosome, midPosition);
                 geneMap.put(geneName, gene);
@@ -42,7 +42,7 @@ public class GffFileParser {
             }
         }
         
-        // 移除这里的ID分配，让MCScanX.java中的assignGeneIds统一处理，确保与C++完全一致
+        // Remove ID assignment here, let MCScanX.java handle assignGeneIds uniformly to ensure full consistency with C++
         // assignGeneIds(chromosomeMap);
         
         System.out.println("Total genes loaded: " + geneMap.size());

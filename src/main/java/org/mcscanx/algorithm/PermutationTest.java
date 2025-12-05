@@ -81,11 +81,11 @@ public class PermutationTest {
         return eValue < params.getEValue();
     }
     
-    // 优化：使用HashMap缓存PairId到ScoreNode的映射
+    // Optimization: Use HashMap to cache PairId to ScoreNode mapping
     private static Map<Integer, ScoreNode> scoreNodeCache = new HashMap<>();
     
     private static ScoreNode findScoreNodeByPairId(List<ScoreNode> scores, int pairId) {
-        // 首次调用时构建缓存
+        // Build cache on first call
         if (scoreNodeCache.isEmpty()) {
             for (ScoreNode score : scores) {
                 scoreNodeCache.put(score.getPairId(), score);
@@ -94,16 +94,16 @@ public class PermutationTest {
         return scoreNodeCache.get(pairId);
     }
     
-    // 清理缓存的静态方法
+    // Static method to clear cache
     public static void clearCache() {
         scoreNodeCache.clear();
     }
     
     private static double lnPermutation(int n, int m) {
-        // 关键修复：使用正确的排列公式 P(n,r) = n!/(n-r)!，而不是组合公式
+        // Key fix: Use correct permutation formula P(n,r) = n!/(n-r)!, not combination formula
         // C++: return ln_fact(n) - ln_fact(n-r);
         if (m > n || m <= 0 || n < 0) {
-            return 0.0; // 与C++行为一致：if (r > n || r <= 0) return 0;
+            return 0.0; // Consistent with C++ behavior: if (r > n || r <= 0) return 0;
         }
         if (m == 0) {
             return 0.0;

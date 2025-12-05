@@ -731,16 +731,16 @@ public class DuplicateGeneClassifier {
     
     private void writeGeneTypeFile(String geneTypeFile) throws IOException {
         try (PrintWriter writer = new PrintWriter(new FileWriter(geneTypeFile))) {
-            // Write header with three columns
-            writer.println("Gene\tgene_type\ttype_name");
+            // Java implementation used a header and 3 columns, but C++ uses no header and 2 columns
+            // writer.println("Gene\tgene_type\ttype_name");
             
             List<String> sortedGenes = new ArrayList<>(geneMap.keySet());
             Collections.sort(sortedGenes);
             
             for (String geneName : sortedGenes) {
                 DuplicateType type = geneClassification.get(geneName);
-                // Write gene name, numeric code, and descriptive name
-                writer.printf("%s\t%d\t%s%n", geneName, type.getCode(), type.getDescription());
+                // Match C++ format: Gene <tab> Code
+                writer.printf("%s\t%d%n", geneName, type.getCode());
             }
         }
         

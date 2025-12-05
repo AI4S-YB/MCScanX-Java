@@ -5,7 +5,7 @@ import java.util.concurrent.BlockingQueue;
 
 public class ScoreNode implements Comparable<ScoreNode> {
     
-    // 优化：对象池减少GC压力
+    // Optimization: Object pool to reduce GC pressure
     private static final BlockingQueue<ScoreNode> pool = new ArrayBlockingQueue<>(10000);
     
     public static ScoreNode acquire() {
@@ -40,7 +40,7 @@ public class ScoreNode implements Comparable<ScoreNode> {
     private int xMid;
     private int yMid;
     private float score;
-    private double eValue; // 添加E-value字段用于过滤
+    private double eValue; // Add E-value field for filtering
     private String gene1;
     private String gene2;
     

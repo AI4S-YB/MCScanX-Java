@@ -15,7 +15,7 @@ public class BlastFileParser {
     
     public static List<BlastRecord> parseBlastFile(String filename, Map<String, Gene> geneMap, org.mcscanx.core.SyntenyParameters params) throws IOException {
         List<BlastRecord> blastRecords = new ArrayList<>();
-        // 优化：预分配容量，减少HashMap扩容次数
+        // Optimization: Pre-allocate capacity, reduce HashMap resize count
         Map<String, Double> blastMap = new HashMap<>(100000);
         
         System.out.println("Reading BLAST file and pre-processing");
@@ -62,12 +62,12 @@ public class BlastFileParser {
         
         System.out.println("Total BLAST records processed: " + blastMap.size());
 
-        // 精确复制C++逻辑：按特定顺序处理blast_map条目
+        // Precisely copy C++ logic: Process blast_map entries in specific order
         System.out.println("Generating BLAST list");
         blastRecords = new ArrayList<>(blastMap.size());
         int pairId = 0;
 
-        // 按键排序以确保一致的处理顺序
+        // Sort by key to ensure consistent processing order
         long sortStart = System.currentTimeMillis();
         List<Map.Entry<String, Double>> sortedEntries = new ArrayList<>(blastMap.entrySet());
         sortedEntries.sort(Map.Entry.comparingByKey());
@@ -88,18 +88,18 @@ public class BlastFileParser {
             if (gf1.getMol() == null || gf1.getMol().isEmpty() || 
                 gf2.getMol() == null || gf2.getMol().isEmpty()) continue;
             
-            // 精确复制C++ IN_SYNTENY检查逻辑
+            // Precisely copy C++ IN_SYNTENY check logic
             // C++: if (IN_SYNTENY==1 && gf1->mol.substr(0,2)!=gf2->mol.substr(0,2)) continue;
             String mol1Prefix = gf1.getMol().length() >= 2 ? gf1.getMol().substring(0, 2) : gf1.getMol();
             String mol2Prefix = gf2.getMol().length() >= 2 ? gf2.getMol().substring(0, 2) : gf2.getMol();
-            // IN_SYNTENY默认为0，所以这个检查通常不会触发，但为了完全一致性添加
+            // IN_SYNTENY defaults to 0, so this check usually won't trigger, but added for complete consistency
             if (params != null && params.getInSynteny() == 1 && !mol1Prefix.equals(mol2Prefix)) {
                 continue;
             }
             
             BlastRecord record = new BlastRecord();
             
-            // 精确复制C++逻辑：根据分子比较结果确定基因顺序
+            // Precisely copy C++ logic: Determine gene order based on molecule comparison result
             String mol1 = gf1.getMol();
             String mol2 = gf2.getMol();
             int molComparison = mol1.compareTo(mol2);
@@ -110,7 +110,7 @@ public class BlastFileParser {
                 record.setGene2(gene2);
                 record.setMolPair(mol1 + "&" + mol2);
             } else if (molComparison == 0) {
-                // 同一分子，按位置排序
+                // Same molecule, sort by position
                 if (gf1.getMid() <= gf2.getMid()) {
                     record.setGene1(gene1);
                     record.setGene2(gene2);
@@ -126,7 +126,7 @@ public class BlastFileParser {
                 record.setMolPair(mol2 + "&" + mol1);
             }
             
-            record.setScore(eValue); // 保存原始E-value
+            record.setScore(eValue); // Save original E-value
             record.setPairId(pairId++);
             
             blastRecords.add(record);

@@ -5,6 +5,11 @@ import org.mcscanx.algorithm.PermutationTest;
 import org.mcscanx.core.*;
 import org.mcscanx.io.BlastFileParser;
 import org.mcscanx.io.GffFileParser;
+import org.mcscanx.config.InputFiles;
+import org.mcscanx.config.OutputOptions;
+import org.mcscanx.util.FileTypeDetector;
+import org.mcscanx.cli.CommandLineParser;
+import org.mcscanx.enums.SimilarityFileType;
 
 import java.io.File;
 import java.io.FileWriter;
@@ -14,6 +19,32 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.*;
 
+/**
+ * MCScanX - Java implementation of the MCScanX synteny detection algorithm
+ * 
+ * This class provides the main functionality for detecting syntenic blocks 
+ * between genomes based on gene position and similarity data.
+ * 
+ * <p>MCScanX implements a modified chaining algorithm that identifies 
+ * co-linear gene blocks (syntenic regions) by analyzing BLAST similarity 
+ * results and gene position information from GFF files.</p>
+ * 
+ * <h2>Usage Examples:</h2>
+ * <pre>
+ * // Command line usage
+ * MCScanX.main(new String[]{"data/example", "-s", "5", "-e", "1e-05"});
+ * 
+ * // Programmatic usage
+ * MCScanX scanner = new MCScanX();
+ * scanner.setParameters(customParams);
+ * scanner.run("data/example");
+ * List&lt;Segment&gt; results = scanner.getSegments();
+ * </pre>
+ * 
+ * @author MCScanX Java Team
+ * @version 1.0.0
+ * @since 1.0.0
+ */
 public class MCScanX {
     
     private SyntenyParameters params;
@@ -29,13 +60,20 @@ public class MCScanX {
         this.segments = new ArrayList<>();
     }
     
-    public void run(String prefix) throws IOException {
+    /**
+     * Runs the complete MCScanX analysis pipeline using flexible file paths
+     * 
+     * @param inputFiles Input file configuration
+     * @param outputOptions Output configuration options
+     * @throws IOException if input files cannot be read or output files cannot be written
+     */
+    public void run(InputFiles inputFiles, OutputOptions outputOptions) throws IOException {
         System.out.println("MCScanX - Java Implementation");
         long totalStart = System.currentTimeMillis();
 
         System.out.println("Reading input files...");
         long t1 = System.currentTimeMillis();
-        loadInputFiles(prefix);
+        loadInputFiles(inputFiles);
         long t2 = System.currentTimeMillis();
         System.out.println("  [TIMING] Input loading: " + (t2-t1) + "ms");
 
@@ -47,7 +85,13 @@ public class MCScanX {
 
         System.out.println("Writing output files...");
         long t5 = System.currentTimeMillis();
-        writeOutput(prefix);
+        writeOutput(outputOptions);
+        
+        if (!pairwiseOnly) {
+            System.out.println("Detecting tandem arrays...");
+            detectAndWriteTandem(outputOptions.getCollinearityFile().replace(".collinearity", ".tandem"));
+        }
+        
         long t6 = System.currentTimeMillis();
         System.out.println("  [TIMING] Output writing: " + (t6-t5) + "ms");
 
@@ -57,12 +101,46 @@ public class MCScanX {
         System.out.println("  [TIMING] Total time: " + (totalEnd-totalStart) + "ms");
     }
     
-    private void loadInputFiles(String prefix) throws IOException {
-        String gffFile = prefix + ".gff";
-        String blastFile = prefix + ".blast";
+    /**
+     * Runs the complete MCScanX analysis pipeline (legacy prefix-based interface)
+     * 
+     * @param prefix The file prefix for input files (.gff and .blast/.homology)
+     * @throws IOException if input files cannot be read or output files cannot be written
+     */
+    public void run(String prefix) throws IOException {
+        // Convert prefix to new format for backward compatibility
+        InputFiles inputFiles = InputFiles.builder()
+            .gffFile(prefix + ".gff")
+            .similarityFile(prefix + ".blast")
+            .similarityType(SimilarityFileType.AUTO_DETECT)
+            .build();
+            
+        OutputOptions outputOptions = OutputOptions.builder()
+            .collinearityFile(prefix + ".collinearity")
+            .generateHtml(!pairwiseOnly)
+            .build();
+            
+        if (!pairwiseOnly) {
+            outputOptions.setHtmlDirectory(prefix + ".html");
+        }
+        
+        run(inputFiles, outputOptions);
+    }
+    
+    private void loadInputFiles(InputFiles inputFiles) throws IOException {
+        // Validate input configuration
+        inputFiles.validate();
+        
+        String gffFile = inputFiles.getGffFile();
+        String similarityFile = inputFiles.getSimilarityFile();
+        SimilarityFileType similarityType = inputFiles.getSimilarityType();
 
         if (!new File(gffFile).exists()) {
             throw new IOException("GFF file not found: " + gffFile);
+        }
+        
+        if (!new File(similarityFile).exists()) {
+            throw new IOException("Similarity file not found: " + similarityFile);
         }
 
         long t1 = System.currentTimeMillis();
@@ -70,25 +148,29 @@ public class MCScanX {
         long t2 = System.currentTimeMillis();
         System.out.println("    [TIMING] GFF parsing: " + (t2-t1) + "ms");
 
-        // 重要：分配基因ID，确保与C++程序完全一致的排序
+        // CRITICAL: Assign gene IDs to ensure exact consistency with C++ program sorting
         long t3 = System.currentTimeMillis();
         assignGeneIds();
         long t4 = System.currentTimeMillis();
         System.out.println("    [TIMING] Gene ID assignment: " + (t4-t3) + "ms");
 
-        if (new File(blastFile).exists()) {
-            long t5 = System.currentTimeMillis();
-            blastRecords = BlastFileParser.parseBlastFile(blastFile, geneMap, params);
-            long t6 = System.currentTimeMillis();
-            System.out.println("    [TIMING] BLAST parsing: " + (t6-t5) + "ms");
-        } else {
-            String homologyFile = prefix + ".homology";
-            if (new File(homologyFile).exists()) {
-                blastRecords = BlastFileParser.parseHomologyFile(homologyFile, geneMap);
-            } else {
-                throw new IOException("Neither BLAST nor homology file found for prefix: " + prefix);
-            }
+        // Parse similarity file based on type
+        long t5 = System.currentTimeMillis();
+        if (similarityType == SimilarityFileType.AUTO_DETECT) {
+            similarityType = FileTypeDetector.detectSimilarityFileType(similarityFile);
+            System.out.println("    [DETECTION] Auto-detected file type: " + similarityType.getDescription());
         }
+        
+        if (similarityType == SimilarityFileType.BLAST || similarityType == SimilarityFileType.AUTO_DETECT) {
+            blastRecords = BlastFileParser.parseBlastFile(similarityFile, geneMap, params);
+        } else if (similarityType == SimilarityFileType.HOMOLOGY) {
+            blastRecords = BlastFileParser.parseHomologyFile(similarityFile, geneMap);
+        } else {
+            throw new IOException("Unsupported similarity file type: " + similarityType);
+        }
+        
+        long t6 = System.currentTimeMillis();
+        System.out.println("    [TIMING] Similarity file parsing: " + (t6-t5) + "ms");
     }
     
     private void findSynteny() {
@@ -97,11 +179,11 @@ public class MCScanX {
         long t2 = System.currentTimeMillis();
         System.out.println("    [TIMING] Grouping by molecule: " + (t2-t1) + "ms");
 
-        // 精确复制C++逻辑：只有当匹配数>=MATCH_SIZE时才处理
+        // PRECISE COPY OF C++ LOGIC: Only process when match count >= MATCH_SIZE
         // C++: if (ip->second >= MATCH_SIZE) feed_dag(string(ip->first));
         System.out.println(molPairScores.size() + " pairwise comparisons");
 
-        // 关键修复：确保按分子对名称排序，与C++ std::map的顺序一致
+        // KEY FIX: Ensure sorting by molecule pair names, consistent with C++ std::map order
         List<Map.Entry<String, List<ScoreNode>>> sortedEntries = new ArrayList<>(molPairScores.entrySet());
         sortedEntries.sort(Map.Entry.comparingByKey());
 
@@ -110,12 +192,12 @@ public class MCScanX {
             String molPair = entry.getKey();
             List<ScoreNode> scores = entry.getValue();
 
-            // 关键修复：添加C++中的MATCH_SIZE检查
+            // Critical fix: Add MATCH_SIZE check from C++ implementation
             if (scores.size() >= params.getMatchSize() && shouldProcessMolPair(molPair)) {
                 long startTime = System.currentTimeMillis();
                 System.out.println("Processing molecule pair: " + molPair + " (" + scores.size() + " matches)");
 
-                // 关键修复：显著性检验已移到DagChainer内部，匹配C++行为
+                // Critical fix: Significance test moved into DagChainer to match C++ behavior
                 List<Segment> molPairSegments = DagChainer.findChains(scores, molPair, params, geneMap);
 
                 long elapsed = System.currentTimeMillis() - startTime;
@@ -130,7 +212,7 @@ public class MCScanX {
         long dagEnd = System.currentTimeMillis();
         System.out.println("    [TIMING] DAG processing: " + (dagEnd-dagStart) + "ms");
 
-        // 清理PermutationTest缓存以释放内存
+        // Clear PermutationTest cache to free memory
         PermutationTest.clearCache();
 
         long t3 = System.currentTimeMillis();
@@ -143,8 +225,10 @@ public class MCScanX {
         System.out.println("    [TIMING] Segment sorting: " + (t4-t3) + "ms");
     }
     
+    
+    
     private void assignGeneIds() {
-        // 精确复制C++程序中fill_allg()和geneCmp的逻辑
+        // Precisely replicate the logic from C++ fill_allg() and geneCmp functions
         // C++: return (a->mol == b->mol && a->mid < b->mid) || a->mol < b->mol || 
         //      (a->mol == b->mol && a->mid == b->mid && a->name.compare(b->name)<0);
         List<Gene> allGenes = new ArrayList<>(geneMap.values());
@@ -156,7 +240,7 @@ public class MCScanX {
             String name1 = g1.getName();
             String name2 = g2.getName();
             
-            // 精确复制C++ geneCmp逻辑
+            // Precisely replicate C++ geneCmp logic
             if (mol1.equals(mol2) && mid1 < mid2) return -1;
             if (mol1.equals(mol2) && mid1 > mid2) return 1;
             if (mol1.compareTo(mol2) < 0) return -1;
@@ -167,7 +251,7 @@ public class MCScanX {
             return 0;
         });
         
-        // 分配连续ID - 与C++完全一致
+        // Assign consecutive IDs - fully consistent with C++
         for (int i = 0; i < allGenes.size(); i++) {
             allGenes.get(i).setGeneId(i);
         }
@@ -187,18 +271,18 @@ public class MCScanX {
                 scoreNode.setY(gene2.getGeneId());
                 scoreNode.setXMid(gene1.getMid());
                 scoreNode.setYMid(gene2.getMid());
-                // 修复P0：使用固定MATCH_SCORE而非E-value评分
+                // Fix P0: Use fixed MATCH_SCORE instead of E-value scoring
                 scoreNode.setScore((float) params.getMatchScore());
                 scoreNode.setGene1(record.getGene1());
                 scoreNode.setGene2(record.getGene2());
-                scoreNode.setEValue(record.getScore()); // 保存原始E-value用于输出
+                scoreNode.setEValue(record.getScore()); // Save original E-value for output
                 
                 String molPair = record.getMolPair();
                 molPairScores.computeIfAbsent(molPair, k -> new ArrayList<>()).add(scoreNode);
             }
         }
         
-        // 对每个分子对应用filter_matches_x和filter_matches_y过滤
+        // Apply filter_matches_x and filter_matches_y filtering for each molecule pair
         for (Map.Entry<String, List<ScoreNode>> entry : molPairScores.entrySet()) {
             List<ScoreNode> scores = entry.getValue();
             scores = filterMatchesX(scores);
@@ -210,15 +294,15 @@ public class MCScanX {
     }
     
     /**
-     * 实现C++中的filter_matches_x()函数
-     * 按X坐标排序，在OVERLAP_WINDOW窗口内只保留最佳E-value的匹配
+     * Implements the filter_matches_x() function from C++
+     * Sort by X coordinate, keep only the best E-value match within OVERLAP_WINDOW
      */
     private List<ScoreNode> filterMatchesX(List<ScoreNode> scores) {
         if (scores.isEmpty()) {
             return scores;
         }
         
-        // 按X坐标排序（如果X相同则按Y排序）
+        // Sort by X coordinate (if X is same, then sort by Y)
         scores.sort((a, b) -> {
             if (a.getX() != b.getX()) {
                 return Integer.compare(a.getX(), b.getX());
@@ -235,20 +319,20 @@ public class MCScanX {
         for (int i = 1; i < scores.size(); i++) {
             ScoreNode current = scores.get(i);
             
-            // 检查是否在链接窗口内
+            // Check if within linking window
             if (current.getX() != prevRec.getX() || 
                 (current.getY() - prevRec.getY()) > params.getOverlapWindow()) {
-                // C++: min_element返回第一个元素（因为所有score相等）
+                // C++: min_element returns first element (since all scores are equal)
                 filtered.add(matchBin.get(0));
                 
-                // 开始新的匹配窗口
+                // Start new match window
                 matchBin.clear();
             }
             matchBin.add(current);
             prevRec = current;
         }
         
-        // 不要忘记最后一个匹配窗口 (filterMatchesX)
+        // Don't forget the last match window (filterMatchesX)
         if (!matchBin.isEmpty()) {
             filtered.add(matchBin.get(0));
         }
@@ -257,15 +341,15 @@ public class MCScanX {
     }
     
     /**
-     * 实现C++中的filter_matches_y()函数  
-     * 按Y坐标排序，在OVERLAP_WINDOW窗口内只保留最佳E-value的匹配
+     * Implements the filter_matches_y() function from C++
+     * Sort by Y coordinate, keep only the best E-value match within OVERLAP_WINDOW
      */
     private List<ScoreNode> filterMatchesY(List<ScoreNode> scores) {
         if (scores.isEmpty()) {
             return scores;
         }
         
-        // 按Y坐标排序（如果Y相同则按X排序）
+        // Sort by Y coordinate (if Y is same, then sort by X)
         scores.sort((a, b) -> {
             if (a.getY() != b.getY()) {
                 return Integer.compare(a.getY(), b.getY());
@@ -282,20 +366,20 @@ public class MCScanX {
         for (int i = 1; i < scores.size(); i++) {
             ScoreNode current = scores.get(i);
             
-            // 检查是否在链接窗口内
+            // Check if within linking window
             if (current.getY() != prevRec.getY() || 
                 (current.getX() - prevRec.getX()) > params.getOverlapWindow()) {
-                // C++: min_element返回第一个元素（因为所有score相等）
+                // C++: min_element returns first element (since all scores are equal)
                 filtered.add(matchBin.get(0));
                 
-                // 开始新的匹配窗口
+                // Start new match window
                 matchBin.clear();
             }
             matchBin.add(current);
             prevRec = current;
         }
         
-        // 不要忘记最后一个匹配窗口 (filterMatchesY)
+        // Don't forget the last match window (filterMatchesY)
         if (!matchBin.isEmpty()) {
             filtered.add(matchBin.get(0));
         }
@@ -318,11 +402,17 @@ public class MCScanX {
         }
     }
     
-    private void writeOutput(String prefix) throws IOException {
-        writeSyntenyFile(prefix + ".collinearity");
+    private void writeOutput(OutputOptions outputOptions) throws IOException {
+        // Validate and create output directories
+        outputOptions.validate();
+        outputOptions.createDirectories();
         
-        if (!pairwiseOnly) {
-            writeHtmlOutput(prefix);
+        // Write collinearity file
+        writeSyntenyFile(outputOptions.getCollinearityFile());
+        
+        // Write HTML output if requested
+        if (outputOptions.isGenerateHtml()) {
+            writeHtmlOutput(outputOptions.getHtmlDirectory());
         }
     }
     
@@ -368,21 +458,48 @@ public class MCScanX {
                     if (record != null) {
                         writer.printf("  %d-%3d:\t%s\t%s\t%.2e%n",
                             segment.getIndex(), i, record.getGene1(), 
-                            record.getGene2(), Math.pow(10, -record.getScore()));
+                            record.getGene2(), record.getScore());
                     }
                 }
             }
         }
     }
     
-    private void writeHtmlOutput(String prefix) throws IOException {
-        File htmlDir = new File(prefix + ".html");
+    private void detectAndWriteTandem(String tandemFile) throws IOException {
+        List<String> tandemPairs = new ArrayList<>();
+        
+        // Based on C++ logic in msa.cc mark_tandem()
+        // if (fabs(it8->second.gene_id-it9->second.gene_id)==1 && it8->second.mol==it9->second.mol)
+        
+        for (BlastRecord record : blastRecords) {
+            Gene g1 = geneMap.get(record.getGene1());
+            Gene g2 = geneMap.get(record.getGene2());
+            
+            if (g1 != null && g2 != null && g1.getMol().equals(g2.getMol())) {
+                if (Math.abs(g1.getGeneId() - g2.getGeneId()) == 1) {
+                    tandemPairs.add(g1.getName() + "," + g2.getName());
+                }
+            }
+        }
+        
+        if (!tandemPairs.isEmpty()) {
+            try (PrintWriter writer = new PrintWriter(new FileWriter(tandemFile))) {
+                for (String pair : tandemPairs) {
+                    writer.println(pair);
+                }
+            }
+            System.out.println("Tandem pairs written to " + tandemFile);
+        }
+    }
+    
+    private void writeHtmlOutput(String htmlDirectory) throws IOException {
+        File htmlDir = new File(htmlDirectory);
         if (!htmlDir.exists()) {
             htmlDir.mkdirs();
         }
 
-        // 关键优化：预先构建基因到segment计数的映射
-        // 避免对每个基因都遍历所有segments（O(genes × segments × pairIds) = 667M operations）
+        // Critical optimization: Pre-build gene-to-segment count mapping
+        // Avoid iterating all segments for each gene (O(genes * segments * pairIds) = 667M operations)
         long indexStart = System.currentTimeMillis();
         Map<String, Integer> geneToBlockCount = new HashMap<>();
         for (Segment segment : segments) {
@@ -433,7 +550,7 @@ public class MCScanX {
             chrGenes.sort(Comparator.comparingInt(Gene::getMid));
 
             for (Gene gene : chrGenes) {
-                // 关键优化：直接从HashMap查询，O(1)复杂度而不是O(segments × pairIds)
+                // Critical optimization: Direct HashMap lookup, O(1) complexity instead of O(segments * pairIds)
                 int blockCount = geneToBlockCount.getOrDefault(gene.getName(), 0);
                 writer.printf("%d\t%s%n", blockCount, gene.getName());
             }
@@ -458,11 +575,11 @@ public class MCScanX {
         return count;
     }
     
-    // 缓存：pairId -> BlastRecord，避免O(n)线性搜索导致性能问题
+    // Cache: pairId -> BlastRecord, avoid O(n) linear search performance issues
     private Map<Integer, BlastRecord> blastRecordCache = null;
     
     private BlastRecord findBlastRecordByPairId(int pairId) {
-        // 延迟构建缓存（只在第一次调用时构建）
+        // Lazy cache construction (build only on first call)
         if (blastRecordCache == null) {
             blastRecordCache = new HashMap<>();
             for (BlastRecord record : blastRecords) {
@@ -480,70 +597,37 @@ public class MCScanX {
         this.pairwiseOnly = pairwiseOnly;
     }
     
+    /**
+     * Gets the detected syntenic segments
+     * 
+     * @return List of syntenic segments found by the analysis
+     */
     public List<Segment> getSegments() {
         return segments;
     }
     
     public static void main(String[] args) {
-        if (args.length == 0) {
-            printHelp();
-            return;
-        }
-        
-        MCScanX mcscanx = new MCScanX();
-        SyntenyParameters params = new SyntenyParameters();
-        
-        String prefix = args[0];
-        
-        for (int i = 1; i < args.length; i++) {
-            String arg = args[i];
-            if (arg.equals("-h")) {
-                printHelp();
-                return;
-            } else if (arg.equals("-a")) {
-                mcscanx.setPairwiseOnly(true);
-            } else if (arg.equals("-k") && i + 1 < args.length) {
-                params.setMatchScore(Integer.parseInt(args[++i]));
-            } else if (arg.equals("-g") && i + 1 < args.length) {
-                params.setGapPenalty(Integer.parseInt(args[++i]));
-            } else if (arg.equals("-s") && i + 1 < args.length) {
-                params.setMatchSize(Integer.parseInt(args[++i]));
-            } else if (arg.equals("-e") && i + 1 < args.length) {
-                params.setEValue(Double.parseDouble(args[++i]));
-            } else if (arg.equals("-m") && i + 1 < args.length) {
-                params.setMaxGaps(Integer.parseInt(args[++i]));
-            } else if (arg.equals("-b") && i + 1 < args.length) {
-                params.setInSynteny(Integer.parseInt(args[++i]));
-            }
-        }
-        
-        mcscanx.setParameters(params);
-        
         try {
-            mcscanx.run(prefix);
+            CommandLineParser.ParsedArgs parsedArgs = CommandLineParser.parseMCScanXArgs(args);
+            
+            if (parsedArgs.isShowHelp()) {
+                CommandLineParser.printMCScanXHelp();
+                return;
+            }
+            
+            MCScanX mcscanx = new MCScanX();
+            mcscanx.setParameters(parsedArgs.getParameters());
+            mcscanx.setPairwiseOnly(parsedArgs.isPairwiseOnly());
+            
+            mcscanx.run(parsedArgs.getInputFiles(), parsedArgs.getOutputOptions());
+            
+        } catch (IllegalArgumentException e) {
+            System.err.println("Error: " + e.getMessage());
+            System.err.println();
+            CommandLineParser.printMCScanXHelp();
         } catch (Exception e) {
             System.err.println("Error: " + e.getMessage());
             e.printStackTrace();
         }
-    }
-    
-    private static void printHelp() {
-        System.out.println("MCScanX - Java Implementation");
-        System.out.println();
-        System.out.println("Usage: java -cp . org.mcscanx.MCScanX prefix_fn [options]");
-        System.out.println();
-        System.out.println("Options:");
-        System.out.println("  -k MATCH_SCORE    final score=MATCH_SCORE+NUM_GAPS*GAP_PENALTY (default: 50)");
-        System.out.println("  -g GAP_PENALTY    gap penalty (default: -1)");
-        System.out.println("  -s MATCH_SIZE     number of genes required to call synteny (default: 5)");
-        System.out.println("  -e E_VALUE        alignment significance (default: 1e-05)");
-        System.out.println("  -m MAX_GAPS       maximum gaps allowed (default: 20)");
-        System.out.println("  -a                only builds the pairwise blocks (.synteny file)");
-        System.out.println("  -b PATTERN        0:intra- and inter-species (default); 1:intra-species; 2:inter-species");
-        System.out.println("  -h                print this help");
-        System.out.println();
-        System.out.println("Input files required:");
-        System.out.println("  prefix_fn.gff     Gene position file");
-        System.out.println("  prefix_fn.blast   BLAST results file (or prefix_fn.homology)");
     }
 }

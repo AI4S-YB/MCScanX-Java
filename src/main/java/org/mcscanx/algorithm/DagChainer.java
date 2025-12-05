@@ -8,7 +8,7 @@ import java.util.*;
 public class DagChainer {
     
     private static class PathNode {
-        float score;  // 修复：使用float匹配C++的Path_t.score
+        float score;  // Fix: Use float to match C++ Path_t.score
         int rowColSum;
         int subscript;
         
@@ -22,19 +22,19 @@ public class DagChainer {
     private static class PathComparator implements Comparator<PathNode> {
         @Override
         public int compare(PathNode a, PathNode b) {
-            // 关键修复：精确匹配C++的浮点比较逻辑
+            // Key fix: Precisely match C++ floating point comparison logic
             // C++: return a.score > b.score || (a.score == b.score && a.rc > b.rc);
             if (a.score > b.score) {
-                return -1; // a > b，所以a排在前面
-            } else if (a.score == b.score) {  // 精确匹配C++的直接==比较
+                return -1; // a > b, so a comes first
+            } else if (a.score == b.score) {  // Precisely match C++ direct == comparison
                 return Integer.compare(b.rowColSum, a.rowColSum);
             } else {
-                return 1; // a < b，所以a排在后面
+                return 1; // a < b, so a comes after
             }
         }
     }
     
-    // 优化：添加X坐标索引结构，减少线性搜索
+    // Optimization: Add X coordinate index structure, reduce linear search
     private static class XIndexBucket {
         final int startX;
         final List<Integer> indices;
@@ -45,7 +45,7 @@ public class DagChainer {
         }
     }
     
-    // 优化：构建X坐标索引桶，提高查找效率
+    // Optimization: Build X coordinate index buckets, improve search efficiency
     private static List<XIndexBucket> buildXIndex(List<ScoreNode> scoreNodes, int maxGaps) {
         List<XIndexBucket> buckets = new ArrayList<>();
         Map<Integer, XIndexBucket> bucketMap = new HashMap<>();
@@ -63,7 +63,7 @@ public class DagChainer {
             bucket.indices.add(i);
         }
         
-        // 按startX排序
+        // Sort by startX
         buckets.sort(Comparator.comparingInt(b -> b.startX));
         return buckets;
     }
@@ -76,38 +76,38 @@ public class DagChainer {
             return segments;
         }
         
-        // 关键修复：每个mol_pair处理前清理PermutationTest的缓存
-        // 避免不同mol_pair之间的pairId冲突和数据混乱
+        // Key fix: Clear PermutationTest cache before processing each mol_pair
+        // Avoid pairId conflicts and data confusion between different mol_pairs
         PermutationTest.clearCache();
         
-        // 修复关键问题：实现与C++完全一致的双向DAG算法
+        // Fix key issue: Implement bidirectional DAG algorithm fully consistent with C++
         return dagMain(scoreNodes, molPair, params, geneMap);
     }
     
     /**
-     * 实现C++程序中的dag_main函数逻辑
-     * 关键修复：添加正向和反向两次链式检测
+     * Implement dag_main function logic from C++ program
+     * Key fix: Add forward and reverse chain detection
      */
     private static List<Segment> dagMain(List<ScoreNode> scoreNodes, String molPair, 
                                        SyntenyParameters params, Map<String, Gene> geneMap) {
         List<Segment> allSegments = new ArrayList<>();
         
-        // 确保按Y坐标排序 (C++: should be sorted by y incremental)
+        // Ensure sorted by Y coordinates (C++: should be sorted by y incremental)
         Collections.sort(scoreNodes);
         
         int n = scoreNodes.size();
         if (n == 0) return allSegments;
         
-        // 获取最大Y坐标值
+        // Get maximum Y coordinate value
         int maxY = scoreNodes.get(n - 1).getY();
         
-        // 正向处理 (forward direction)
-        // 关键修复：不要创建副本！C++传入引用，printChains会修改原列表
+        // Forward processing (forward direction)
+        // Key fix: Don't create copies! C++ passes by reference, printChains modifies original list
         List<Segment> forwardSegments = printChains(scoreNodes, molPair, params, geneMap);
         allSegments.addAll(forwardSegments);
         
-        // 反向处理 (reverse direction) - 翻转Y坐标
-        // 注意：此时scoreNodes已被printChains修改（移除已使用节点）
+        // Reverse processing (reverse direction) - flip Y coordinates
+        // Note: scoreNodes has been modified by printChains at this point (removed used nodes)
         for (ScoreNode node : scoreNodes) {
             node.setY(maxY - node.getY() + 1);
         }
@@ -119,20 +119,20 @@ public class DagChainer {
     }
     
     /**
-     * 实现C++程序中的print_chains函数逻辑
-     * 这是DAG算法的核心实现
+     * Implement print_chains function logic from C++ program
+     * This is the core implementation of the DAG algorithm
      *
-     * 性能优化：对于大规模mol_pair（节点数>8000），使用分批处理策略
+     * Performance optimization: For large mol_pairs (>8000 nodes), use batch processing strategy
      */
     private static List<Segment> printChains(List<ScoreNode> scoreNodes, String molPair,
                                            SyntenyParameters params, Map<String, Gene> geneMap) {
         List<Segment> segments = new ArrayList<>();
         boolean isSelfComparison = isSelfComparison(molPair);
 
-        // 重新排序 (C++中每次都重新排序)
+        // Re-sort (C++ re-sorts every time)
         Collections.sort(scoreNodes);
 
-        // 性能优化：如果节点数过大，使用分批处理
+        // Performance optimization: If node count is too large, use batch processing
         if (scoreNodes.size() > 8000) {
             System.out.println("  Large mol_pair detected (" + scoreNodes.size() + " nodes), using batch processing...");
             return printChainsBatched(scoreNodes, molPair, params, geneMap, isSelfComparison);
@@ -174,7 +174,7 @@ public class DagChainer {
         }
         segment.setPairIds(pairIds);
         
-        // 精确复制C++逻辑：使用链中第一个和最后一个基因对确定段边界
+        // Precisely copy C++ logic: Use first and last gene pairs in chain to determine segment boundaries
         // C++: br = &match_list[sf.pids.front()]; sf.s1 = &gene_map[br->gene1]; sf.s2 = &gene_map[br->gene2];
         // C++: br = &match_list[sf.pids.back()]; sf.t1 = &gene_map[br->gene1]; sf.t2 = &gene_map[br->gene2];
         ScoreNode firstNode = scoreNodes.get(chain.get(0));
@@ -185,10 +185,10 @@ public class DagChainer {
         Gene t1 = geneMap.get(lastNode.getGene1());
         Gene t2 = geneMap.get(lastNode.getGene2());
         
-        // 确定方向：C++逻辑 sf.sameStrand = *(sf.s2) < *(sf.t2);
+        // Determine direction: C++ logic sf.sameStrand = *(sf.s2) < *(sf.t2);
         boolean sameStrand = s2.getMid() < t2.getMid();
         if (!sameStrand) {
-            // 如果反向，交换t2和s2：C++逻辑 if (!sf.sameStrand) swap(sf.s2, sf.t2);
+            // If reverse, swap t2 and s2: C++ logic if (!sf.sameStrand) swap(sf.s2, sf.t2);
             Gene temp = s2;
             s2 = t2;
             t2 = temp;
@@ -200,47 +200,47 @@ public class DagChainer {
         segment.setEnd2(t2);
         segment.setSameStrand(sameStrand);
 
-        // 分数将在调用处设置为DAG路径分数
+        // Score will be set to DAG path score at call site
 
         return segment;
     }
 
     /**
-     * 性能优化：对大规模mol_pair使用分批处理策略
+     * Performance optimization: Use batch processing strategy for large mol_pairs
      *
-     * 策略：将节点按X坐标分成多个批次，每个批次独立处理
-     * 批次之间有MAX_GAPS的重叠，确保跨批次的路径也能被检测到
+     * Strategy: Divide nodes into multiple batches by X coordinate, process each batch independently
+     * Overlap of MAX_GAPS between batches ensures cross-batch paths can also be detected
      */
     private static List<Segment> printChainsBatched(List<ScoreNode> scoreNodes, String molPair,
                                                    SyntenyParameters params, Map<String, Gene> geneMap,
                                                    boolean isSelfComparison) {
         List<Segment> allSegments = new ArrayList<>();
-        final int BATCH_SIZE = 6000;  // 每批最多6000个节点，平衡性能和正确性
+        final int BATCH_SIZE = 6000;  // Maximum 6000 nodes per batch, balancing performance and correctness
         final int maxGaps = params.getMaxGaps();
 
         if (scoreNodes.isEmpty()) {
             return allSegments;
         }
 
-        // 按X坐标对节点进行分组
+        // Group nodes by X coordinate
         int minX = scoreNodes.stream().mapToInt(ScoreNode::getX).min().orElse(0);
         int maxX = scoreNodes.stream().mapToInt(ScoreNode::getX).max().orElse(0);
 
-        // 计算批次数量
+        // Calculate number of batches
         int xRange = maxX - minX + 1;
         int batchCount = (int)Math.ceil((double)scoreNodes.size() / BATCH_SIZE);
 
-        // 动态计算每批的X范围
+        // Dynamically calculate X range for each batch
         int xRangePerBatch = Math.max(1, xRange / batchCount);
 
         System.out.println("  Splitting into " + batchCount + " batches, X range per batch: ~" + xRangePerBatch);
 
         for (int batchIdx = 0; batchIdx < batchCount; batchIdx++) {
-            // 计算当前批次的X范围（包含重叠）
+            // Calculate current batch X range (including overlap)
             int batchStartX = minX + batchIdx * xRangePerBatch;
             int batchEndX = (batchIdx == batchCount - 1) ? maxX : minX + (batchIdx + 1) * xRangePerBatch + maxGaps;
 
-            // 提取当前批次的节点
+            // Extract nodes for current batch
             List<ScoreNode> batchNodes = new ArrayList<>();
             for (ScoreNode node : scoreNodes) {
                 int x = node.getX();
@@ -255,7 +255,7 @@ public class DagChainer {
 
             System.out.println("  Batch " + (batchIdx + 1) + "/" + batchCount + ": " + batchNodes.size() + " nodes");
 
-            // 对当前批次运行标准DAG算法
+            // Run standard DAG algorithm on current batch
             List<Segment> batchSegments = printChainsStandard(batchNodes, molPair, params, geneMap, isSelfComparison);
             allSegments.addAll(batchSegments);
         }
@@ -265,14 +265,14 @@ public class DagChainer {
     }
 
     /**
-     * 标准DAG算法实现（从原printChains提取）
+     * Standard DAG algorithm implementation (extracted from original printChains)
      */
     private static List<Segment> printChainsStandard(List<ScoreNode> scoreNodes, String molPair,
                                                     SyntenyParameters params, Map<String, Gene> geneMap,
                                                     boolean isSelfComparison) {
         List<Segment> segments = new ArrayList<>();
 
-        // 重新排序
+        // Re-sort
         Collections.sort(scoreNodes);
 
         boolean done;
@@ -282,17 +282,17 @@ public class DagChainer {
 
             if (n == 0) break;
 
-            float[] pathScore = new float[n];  // 修复：匹配C++的float数组精度
+            float[] pathScore = new float[n];  // Fix: Match C++ float array precision
             int[] from = new int[n];
 
-            // 初始化路径分数 - 精确匹配C++: path_score[i] = score[i].score;
+            // Initialize path scores - precisely match C++: path_score[i] = score[i].score;
             for (int i = 0; i < n; i++) {
-                pathScore[i] = scoreNodes.get(i).getScore();  // C++: 直接赋值，无转换
+                pathScore[i] = scoreNodes.get(i).getScore();  // C++: Direct assignment, no conversion
                 from[i] = -1;
             }
 
-            // 动态规划构建最优链
-            // 性能优化：缓存常用参数
+            // Dynamic programming to build optimal chains
+            // Performance optimization: Cache frequently used parameters
             final int maxGaps = params.getMaxGaps();
             final int gapPenalty = params.getGapPenalty();
 
@@ -331,10 +331,10 @@ public class DagChainer {
                 }
             }
 
-            // 收集高分路径 - 精确匹配C++逻辑
+            // Collect high-scoring paths - precisely match C++ logic
             List<PathNode> highScorePaths = new ArrayList<>();
             for (int i = 0; i < n; i++) {
-                // 精确匹配C++逻辑：if (path_score[i] >= CUTOFF_SCORE)
+                // Precisely match C++ logic: if (path_score[i] >= CUTOFF_SCORE)
                 if (pathScore[i] >= params.getCutoffScore()) {
                     PathNode path = new PathNode(pathScore[i],
                                                scoreNodes.get(i).getX() + scoreNodes.get(i).getY(), i);
@@ -342,10 +342,10 @@ public class DagChainer {
                 }
             }
 
-            // 按分数降序排序
+            // Sort by score in descending order
             highScorePaths.sort(new PathComparator());
 
-            // 处理每个高分路径
+            // Process each high-scoring path
             List<Integer> usedX = new ArrayList<>();
             List<Integer> usedY = new ArrayList<>();
 
@@ -355,15 +355,15 @@ public class DagChainer {
                 if (from[sub] != -2) {
                     List<Integer> chain = new ArrayList<>();
 
-                    // 精确复制C++回溯逻辑
+                    // Precisely copy C++ backtracking logic
                     int j = sub;
                     while (from[j] >= 0) {
                         chain.add(j);
                         j = from[j];
                     }
-                    chain.add(j); // 添加终点
+                    chain.add(j); // Add endpoint
 
-                    // 检查终点是否已被标记
+                    // Check if endpoint is already marked
                     if (from[j] == -2) {
                         done = false;
                         break;
@@ -372,7 +372,7 @@ public class DagChainer {
                         Collections.reverse(chain);
                         int s = chain.size();
 
-                        // 完全精确匹配C++的逻辑顺序
+                        // Completely precisely match C++ logic order
                         if (isSelfComparison) {
                             for (int idx : chain) {
                                 from[idx] = -2;
@@ -383,12 +383,12 @@ public class DagChainer {
 
                         // C++: if (!(is_self && check_overlap(xx, yy))) { ... }
                         if (!(isSelfComparison && checkOverlap(usedX, usedY))) {
-                            // 关键：在创建segment之前就标记节点
+                            // Key: Mark nodes before creating segment
                             for (int idx : chain) {
                                 from[idx] = -2;
                             }
 
-                            // C++: 创建segment并进行显著性检验
+                            // C++: Create segment and perform significance test
                             Segment segment = createSegment(chain, scoreNodes, molPair, geneMap);
                             if (segment != null && s >= params.getMatchSize()) {
                                 segment.setScore(pathNode.score);
@@ -406,7 +406,7 @@ public class DagChainer {
                 }
             }
 
-            // 移除已使用的节点
+            // Remove used nodes
             if (!done) {
                 List<ScoreNode> newScoreNodes = new ArrayList<>();
                 for (int i = 0; i < n; i++) {

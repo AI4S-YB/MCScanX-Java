@@ -1,5 +1,24 @@
 package org.mcscanx.core;
 
+/**
+ * Configuration parameters for MCScanX synteny detection algorithm
+ * 
+ * <p>This class contains all the configurable parameters used by the MCScanX
+ * algorithm for synteny detection and duplicate gene classification.</p>
+ * 
+ * <h2>Key Parameters:</h2>
+ * <ul>
+ * <li><b>matchScore</b>: Bonus score for gene matches (default: 50)</li>
+ * <li><b>matchSize</b>: Minimum number of genes required for synteny (default: 5)</li>
+ * <li><b>gapPenalty</b>: Penalty for gaps in syntenic blocks (default: -1)</li>
+ * <li><b>eValue</b>: BLAST E-value significance threshold (default: 1e-05)</li>
+ * <li><b>maxGaps</b>: Maximum gaps allowed in syntenic blocks (default: 25)</li>
+ * </ul>
+ * 
+ * @author MCScanX Java Team
+ * @version 1.0.0
+ * @since 1.0.0
+ */
 public class SyntenyParameters {
     public static final int DEFAULT_MATCH_SCORE = 50;
     public static final int DEFAULT_MATCH_SIZE = 5;
@@ -7,10 +26,10 @@ public class SyntenyParameters {
     public static final int DEFAULT_GAP_SIZE = 100;
     public static final int DEFAULT_OVERLAP_WINDOW = 5;
     public static final int DEFAULT_UNIT_DIST = 10000;
-    public static final int DEFAULT_MAX_GAPS = 25; // 确保与C++ dup_classifier.cc中的设置一致
-    public static final double DEFAULT_E_VALUE = 1e-05; // 修正：确保与原程序一致
+    public static final int DEFAULT_MAX_GAPS = 25; // Ensure consistency with C++ dup_classifier.cc settings
+    public static final double DEFAULT_E_VALUE = 1e-05; // Fix: Ensure consistency with original program
     public static final int DEFAULT_EXTENSION_DIST = 1000;
-    public static final int DEFAULT_CUTOFF_SCORE = DEFAULT_MATCH_SCORE * DEFAULT_MATCH_SIZE; // 修正：C++使用MATCH_SCORE*MATCH_SIZE=250分
+    public static final int DEFAULT_CUTOFF_SCORE = DEFAULT_MATCH_SCORE * DEFAULT_MATCH_SIZE; // Fix: C++ uses MATCH_SCORE*MATCH_SIZE=250 points
     public static final int DEFAULT_N_PROXIMAL = 10;
     
     private int matchScore = DEFAULT_MATCH_SCORE;
