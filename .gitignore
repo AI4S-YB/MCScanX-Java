@@ -1,0 +1,57 @@
+# Build output
+build/
+*.class
+*.jar
+!lib/*.jar
+dist/
+target/
+out/
+bin/
+
+# Test output files
+*.collinearity
+*.html
+*.gene_type
+*_sorted.gene_type
+*_cpp.*
+*_java.*
+
+# IDE files
+.idea/
+.vscode/
+*.iml
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.log
+/nbproject/private/
+
+# Local assistant / session files
+.claude/
+2025-*-this-session-is-being-continued-from-a-previous-co.txt
+CLAUDE.md
+
+# Test and demo inputs
+src/test/
+demo_data/
+at.blast
+at.gff
+test_*.java
+Test*.java
+run_integration_tests.sh
+simple_compare.sh
+
+# Program reference sample data
+program/MCScanX-master/data/
+program/MCScanX-master/**/*.class
+program/MCScanX-master/MCScanX
+program/MCScanX-master/MCScanX_h
+program/MCScanX-master/duplicate_gene_classifier
+
+# Local publish workspace
+.publish-clean/
+.release-clean/

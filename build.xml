@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project name="MCScanX-Java" default="build" basedir=".">
+
+    <!-- Project properties -->
+    <property name="src.dir" value="src/main/java"/>
+    <property name="test.src.dir" value="src/test/java"/>
+    <property name="build.dir" value="build"/>
+    <property name="classes.dir" value="${build.dir}/classes"/>
+    <property name="test.classes.dir" value="${build.dir}/test-classes"/>
+    <property name="jar.dir" value="${build.dir}/jar"/>
+    <property name="lib.dir" value="lib"/>
+    <property name="dist.dir" value="dist"/>
+    <property name="reports.dir" value="${build.dir}/reports"/>
+    
+    <!-- Project metadata -->
+    <property name="jar.name" value="mcscanx-java.jar"/>
+    <property name="main.class" value="org.mcscanx.MCScanX"/>
+    <property name="classifier.class" value="org.mcscanx.classifier.DuplicateGeneClassifier"/>
+    
+    <!-- Java version -->
+    <property name="java.source.version" value="11"/>
+    <property name="java.target.version" value="11"/>
+
+    <!-- Classpath for compilation -->
+    <path id="compile.classpath">
+        <fileset dir="${lib.dir}" includes="*.jar" erroronmissingdir="false"/>
+    </path>
+
+    <!-- Classpath for testing -->
+    <path id="test.classpath">
+        <path refid="compile.classpath"/>
+        <pathelement location="${classes.dir}"/>
+        <pathelement location="${test.classes.dir}"/>
+    </path>
+
+    <!-- Clean target -->
+    <target name="clean" description="Clean build artifacts">
+        <delete dir="${build.dir}"/>
+        <delete dir="${dist.dir}"/>
+    </target>
+
+    <!-- Initialize build directories -->
+    <target name="init">
+        <mkdir dir="${build.dir}"/>
+        <mkdir dir="${classes.dir}"/>
+        <mkdir dir="${test.classes.dir}"/>
+        <mkdir dir="${jar.dir}"/>
+        <mkdir dir="${dist.dir}"/>
+        <mkdir dir="${reports.dir}"/>
+    </target>
+
+    <!-- Compile main source code -->
+    <target name="compile" depends="init" description="Compile main source code">
+        <javac srcdir="${src.dir}" 
+               destdir="${classes.dir}"
+               classpathref="compile.classpath"
+               source="${java.source.version}"
+               target="${java.target.version}"
+               includeantruntime="false"
+               debug="true">
+            <compilerarg value="-Xlint:unchecked"/>
+        </javac>
+        
+        <echo message="Main source compilation completed"/>
+    </target>
+
+    <!-- Compile test source code -->
+    <target name="compile-tests" depends="compile" description="Compile test source code">
+        <javac srcdir="${test.src.dir}" 
+               destdir="${test.classes.dir}"
+               classpathref="test.classpath"
+               source="${java.source.version}"
+               target="${java.target.version}"
+               includeantruntime="false"
+               debug="true">
+            <compilerarg value="-Xlint:unchecked"/>
+        </javac>
+        
+        <echo message="Test source compilation completed"/>
+    </target>
+
+    <!-- Run unit tests -->
+    <target name="test" depends="compile-tests" description="Run unit tests">
+        <junit printsummary="on" 
+               haltonfailure="false" 
+               haltonerror="false"
+               fork="true">
+            <classpath refid="test.classpath"/>
+            
+            <formatter type="plain" usefile="false"/>
+            <formatter type="xml"/>
+            
+            <batchtest todir="${reports.dir}">
+                <fileset dir="${test.src.dir}">
+                    <include name="**/*Test.java"/>
+                </fileset>
+            </batchtest>
+        </junit>
+        
+        <echo message="Unit tests completed"/>
+    </target>
+
+    <!-- Create JAR file -->
+    <target name="jar" depends="compile" description="Create JAR file">
+        <jar destfile="${jar.dir}/${jar.name}" basedir="${classes.dir}">
+            <manifest>
+                <attribute name="Main-Class" value="${main.class}"/>
+                <attribute name="Implementation-Title" value="MCScanX Java Implementation"/>
+                <attribute name="Implementation-Version" value="1.0"/>
+                <attribute name="Implementation-Vendor" value="MCScanX-Java Project"/>
+                <attribute name="Built-By" value="${user.name}"/>
+                <attribute name="Built-Date" value="${TODAY}"/>
+            </manifest>
+        </jar>
+        
+        <!-- Also copy to dist directory for NetBeans compatibility -->
+        <copy file="${jar.dir}/${jar.name}" todir="${dist.dir}"/>
+        
+        <echo message="JAR file created: ${jar.dir}/${jar.name}"/>
+        <echo message="JAR copied to: ${dist.dir}/${jar.name}"/>
+    </target>
+
+    <!-- Create distribution -->
+    <target name="dist" depends="jar" description="Create distribution package">
+        <copy file="${jar.dir}/${jar.name}" todir="${dist.dir}"/>
+        
+        <!-- Create executable scripts -->
+        <echo file="${dist.dir}/mcscanx">#!/bin/bash
+java -cp ${jar.name} ${main.class} "$@"
+        </echo>
+        
+        <echo file="${dist.dir}/duplicate_gene_classifier">#!/bin/bash
+java -cp ${jar.name} ${classifier.class} "$@"
+        </echo>
+        
+        <echo file="${dist.dir}/mcscanx.bat">@echo off
+java -cp ${jar.name} ${main.class} %*
+        </echo>
+        
+        <echo file="${dist.dir}/duplicate_gene_classifier.bat">@echo off
+java -cp ${jar.name} ${classifier.class} %*
+        </echo>
+        
+        <chmod perm="755">
+            <fileset dir="${dist.dir}">
+                <include name="mcscanx"/>
+                <include name="duplicate_gene_classifier"/>
+            </fileset>
+        </chmod>
+        
+        <!-- Copy documentation -->
+        <copy file="CLAUDE.md" todir="${dist.dir}" failonerror="false"/>
+        <copy file="README.md" todir="${dist.dir}" failonerror="false"/>
+        
+        <echo message="Distribution created in ${dist.dir}"/>
+    </target>
+
+    <!-- Main build target -->
+    <target name="build" depends="jar" description="Build project">
+        <echo message="Build completed successfully"/>
+    </target>
+
+    <!-- Full build with tests -->
+    <target name="all" depends="clean, compile, test, dist" description="Clean build with tests and distribution">
+        <echo message="Full build completed successfully"/>
+    </target>
+
+    <!-- Run MCScanX -->
+    <target name="run-mcscanx" depends="compile" description="Run MCScanX with example data">
+        <java classname="${main.class}" 
+              classpathref="compile.classpath"
+              classpath="${classes.dir}"
+              fork="true">
+            <arg value="program/MCScanX-master/data/at"/>
+        </java>
+    </target>
+
+    <!-- Run duplicate gene classifier -->
+    <target name="run-classifier" depends="compile" description="Run duplicate gene classifier with example data">
+        <java classname="${classifier.class}" 
+              classpathref="compile.classpath"
+              classpath="${classes.dir}"
+              fork="true">
+            <arg value="program/MCScanX-master/data/at"/>
+        </java>
+    </target>
+
+    <!-- Show help -->
+    <target name="help" description="Show available targets">
+        <echo message="Available targets:"/>
+        <echo message="  clean          - Clean build artifacts"/>
+        <echo message="  compile        - Compile main source code"/>
+        <echo message="  compile-tests  - Compile test source code"/>
+        <echo message="  test           - Run unit tests"/>
+        <echo message="  jar            - Create JAR file"/>
+        <echo message="  dist           - Create distribution package"/>
+        <echo message="  build          - Build project (default)"/>
+        <echo message="  all            - Clean build with tests and distribution"/>
+        <echo message="  run-mcscanx    - Run MCScanX with example data"/>
+        <echo message="  run-classifier - Run duplicate gene classifier with example data"/>
+        <echo message="  help           - Show this help"/>
+    </target>
+
+</project>
