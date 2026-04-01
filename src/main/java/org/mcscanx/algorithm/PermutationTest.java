@@ -59,10 +59,8 @@ public class PermutationTest {
             for (int i = 1; i < m; i++) {
                 double l1 = Math.abs(pos1[i] - pos1[i-1]);
                 double l2 = Math.abs(pos2[i] - pos2[i-1]);
-                
-                if (l1 > 0 && l2 > 0) {
-                    summation += Math.log(l1) + Math.log(l2);
-                }
+
+                summation += Math.log(l1) + Math.log(l2);
             }
         }
         

@@ -6,7 +6,9 @@ import org.mcscanx.algorithm.PermutationTest;
 import java.util.*;
 
 public class DagChainer {
-    
+
+    private static final int SORT_THRESHOLD = 16;
+
     private static class PathNode {
         float score;  // Fix: Use float to match C++ Path_t.score
         int rowColSum;
@@ -19,19 +21,11 @@ public class DagChainer {
         }
     }
     
-    private static class PathComparator implements Comparator<PathNode> {
-        @Override
-        public int compare(PathNode a, PathNode b) {
-            // Key fix: Precisely match C++ floating point comparison logic
-            // C++: return a.score > b.score || (a.score == b.score && a.rc > b.rc);
-            if (a.score > b.score) {
-                return -1; // a > b, so a comes first
-            } else if (a.score == b.score) {  // Precisely match C++ direct == comparison
-                return Integer.compare(b.rowColSum, a.rowColSum);
-            } else {
-                return 1; // a < b, so a comes after
-            }
+    private static boolean pathLessThan(PathNode left, PathNode right) {
+        if (left.score != right.score) {
+            return left.score > right.score;
         }
+        return left.rowColSum > right.rowColSum;
     }
     
     // Optimization: Add X coordinate index structure, reduce linear search
@@ -92,13 +86,10 @@ public class DagChainer {
                                        SyntenyParameters params, Map<String, Gene> geneMap) {
         List<Segment> allSegments = new ArrayList<>();
         
-        // Ensure sorted by Y coordinates (C++: should be sorted by y incremental)
-        Collections.sort(scoreNodes);
-        
         int n = scoreNodes.size();
         if (n == 0) return allSegments;
         
-        // Get maximum Y coordinate value
+        // C++ dag_main() relies on the y-sorted order left by filter_matches_y().
         int maxY = scoreNodes.get(n - 1).getY();
         
         // Forward processing (forward direction)
@@ -131,12 +122,6 @@ public class DagChainer {
 
         // Re-sort (C++ re-sorts every time)
         Collections.sort(scoreNodes);
-
-        // Performance optimization: If node count is too large, use batch processing
-        if (scoreNodes.size() > 8000) {
-            System.out.println("  Large mol_pair detected (" + scoreNodes.size() + " nodes), using batch processing...");
-            return printChainsBatched(scoreNodes, molPair, params, geneMap, isSelfComparison);
-        }
 
         return printChainsStandard(scoreNodes, molPair, params, geneMap, isSelfComparison);
     }
@@ -205,68 +190,6 @@ public class DagChainer {
         return segment;
     }
 
-    /**
-     * Performance optimization: Use batch processing strategy for large mol_pairs
-     *
-     * Strategy: Divide nodes into multiple batches by X coordinate, process each batch independently
-     * Overlap of MAX_GAPS between batches ensures cross-batch paths can also be detected
-     */
-    private static List<Segment> printChainsBatched(List<ScoreNode> scoreNodes, String molPair,
-                                                   SyntenyParameters params, Map<String, Gene> geneMap,
-                                                   boolean isSelfComparison) {
-        List<Segment> allSegments = new ArrayList<>();
-        final int BATCH_SIZE = 6000;  // Maximum 6000 nodes per batch, balancing performance and correctness
-        final int maxGaps = params.getMaxGaps();
-
-        if (scoreNodes.isEmpty()) {
-            return allSegments;
-        }
-
-        // Group nodes by X coordinate
-        int minX = scoreNodes.stream().mapToInt(ScoreNode::getX).min().orElse(0);
-        int maxX = scoreNodes.stream().mapToInt(ScoreNode::getX).max().orElse(0);
-
-        // Calculate number of batches
-        int xRange = maxX - minX + 1;
-        int batchCount = (int)Math.ceil((double)scoreNodes.size() / BATCH_SIZE);
-
-        // Dynamically calculate X range for each batch
-        int xRangePerBatch = Math.max(1, xRange / batchCount);
-
-        System.out.println("  Splitting into " + batchCount + " batches, X range per batch: ~" + xRangePerBatch);
-
-        for (int batchIdx = 0; batchIdx < batchCount; batchIdx++) {
-            // Calculate current batch X range (including overlap)
-            int batchStartX = minX + batchIdx * xRangePerBatch;
-            int batchEndX = (batchIdx == batchCount - 1) ? maxX : minX + (batchIdx + 1) * xRangePerBatch + maxGaps;
-
-            // Extract nodes for current batch
-            List<ScoreNode> batchNodes = new ArrayList<>();
-            for (ScoreNode node : scoreNodes) {
-                int x = node.getX();
-                if (x >= batchStartX && x <= batchEndX) {
-                    batchNodes.add(node);
-                }
-            }
-
-            if (batchNodes.isEmpty()) {
-                continue;
-            }
-
-            System.out.println("  Batch " + (batchIdx + 1) + "/" + batchCount + ": " + batchNodes.size() + " nodes");
-
-            // Run standard DAG algorithm on current batch
-            List<Segment> batchSegments = printChainsStandard(batchNodes, molPair, params, geneMap, isSelfComparison);
-            allSegments.addAll(batchSegments);
-        }
-
-        System.out.println("  Batch processing complete: " + allSegments.size() + " segments found");
-        return allSegments;
-    }
-
-    /**
-     * Standard DAG algorithm implementation (extracted from original printChains)
-     */
     private static List<Segment> printChainsStandard(List<ScoreNode> scoreNodes, String molPair,
                                                     SyntenyParameters params, Map<String, Gene> geneMap,
                                                     boolean isSelfComparison) {
@@ -342,8 +265,8 @@ public class DagChainer {
                 }
             }
 
-            // Sort by score in descending order
-            highScorePaths.sort(new PathComparator());
+            // Match the original libstdc++ std::sort ordering for equivalent keys.
+            sortHighScorePathsLikeCpp(highScorePaths);
 
             // Process each high-scoring path
             List<Integer> usedX = new ArrayList<>();
@@ -421,5 +344,158 @@ public class DagChainer {
         } while (!done);
 
         return segments;
+    }
+
+    private static void sortHighScorePathsLikeCpp(List<PathNode> paths) {
+        PathNode[] array = paths.toArray(new PathNode[0]);
+        if (array.length > 1) {
+            introsortLoop(array, 0, array.length, 2 * floorLog2(array.length));
+            finalInsertionSort(array, 0, array.length);
+        }
+        for (int i = 0; i < array.length; i++) {
+            paths.set(i, array[i]);
+        }
+    }
+
+    private static int floorLog2(int value) {
+        return 31 - Integer.numberOfLeadingZeros(value);
+    }
+
+    private static void introsortLoop(PathNode[] array, int first, int last, int depthLimit) {
+        while (last - first > SORT_THRESHOLD) {
+            if (depthLimit == 0) {
+                heapSort(array, first, last);
+                return;
+            }
+            depthLimit--;
+            int cut = unguardedPartitionPivot(array, first, last);
+            introsortLoop(array, cut, last, depthLimit);
+            last = cut;
+        }
+    }
+
+    private static void finalInsertionSort(PathNode[] array, int first, int last) {
+        if (last - first > SORT_THRESHOLD) {
+            insertionSort(array, first, first + SORT_THRESHOLD);
+            unguardedInsertionSort(array, first + SORT_THRESHOLD, last, first);
+        } else {
+            insertionSort(array, first, last);
+        }
+    }
+
+    private static void insertionSort(PathNode[] array, int first, int last) {
+        if (first == last) {
+            return;
+        }
+
+        for (int i = first + 1; i < last; i++) {
+            if (pathLessThan(array[i], array[first])) {
+                PathNode value = array[i];
+                System.arraycopy(array, first, array, first + 1, i - first);
+                array[first] = value;
+            } else {
+                unguardedLinearInsert(array, i, first);
+            }
+        }
+    }
+
+    private static void unguardedInsertionSort(PathNode[] array, int first, int last, int leftBound) {
+        for (int i = first; i < last; i++) {
+            unguardedLinearInsert(array, i, leftBound);
+        }
+    }
+
+    private static void unguardedLinearInsert(PathNode[] array, int last, int leftBound) {
+        PathNode value = array[last];
+        int next = last - 1;
+        while (next >= leftBound && pathLessThan(value, array[next])) {
+            array[last] = array[next];
+            last = next;
+            next--;
+        }
+        array[last] = value;
+    }
+
+    private static int unguardedPartitionPivot(PathNode[] array, int first, int last) {
+        int mid = first + (last - first) / 2;
+        moveMedianToFirst(array, first, first + 1, mid, last - 1);
+        return unguardedPartition(array, first + 1, last, first);
+    }
+
+    private static int unguardedPartition(PathNode[] array, int first, int last, int pivotIndex) {
+        while (true) {
+            while (pathLessThan(array[first], array[pivotIndex])) {
+                first++;
+            }
+            last--;
+            while (pathLessThan(array[pivotIndex], array[last])) {
+                last--;
+            }
+            if (!(first < last)) {
+                return first;
+            }
+            swap(array, first, last);
+            first++;
+        }
+    }
+
+    private static void moveMedianToFirst(PathNode[] array, int result, int a, int b, int c) {
+        if (pathLessThan(array[a], array[b])) {
+            if (pathLessThan(array[b], array[c])) {
+                swap(array, result, b);
+            } else if (pathLessThan(array[a], array[c])) {
+                swap(array, result, c);
+            } else {
+                swap(array, result, a);
+            }
+        } else if (pathLessThan(array[a], array[c])) {
+            swap(array, result, a);
+        } else if (pathLessThan(array[b], array[c])) {
+            swap(array, result, c);
+        } else {
+            swap(array, result, b);
+        }
+    }
+
+    private static void heapSort(PathNode[] array, int first, int last) {
+        int count = last - first;
+        for (int start = first + (count - 2) / 2; start >= first; start--) {
+            siftDown(array, start, first, last);
+        }
+        for (int end = last - 1; end > first; end--) {
+            swap(array, first, end);
+            siftDown(array, first, first, end);
+        }
+    }
+
+    private static void siftDown(PathNode[] array, int root, int first, int last) {
+        while (true) {
+            int leftChild = first + ((root - first) * 2) + 1;
+            if (leftChild >= last) {
+                return;
+            }
+
+            int rightChild = leftChild + 1;
+            int swapIndex = root;
+
+            if (pathLessThan(array[leftChild], array[swapIndex])) {
+                swapIndex = leftChild;
+            }
+            if (rightChild < last && pathLessThan(array[rightChild], array[swapIndex])) {
+                swapIndex = rightChild;
+            }
+            if (swapIndex == root) {
+                return;
+            }
+
+            swap(array, root, swapIndex);
+            root = swapIndex;
+        }
+    }
+
+    private static void swap(PathNode[] array, int left, int right) {
+        PathNode temp = array[left];
+        array[left] = array[right];
+        array[right] = temp;
     }
 }
