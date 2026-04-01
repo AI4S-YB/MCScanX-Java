@@ -10,6 +10,8 @@ import org.mcscanx.config.OutputOptions;
 import org.mcscanx.util.FileTypeDetector;
 import org.mcscanx.cli.CommandLineParser;
 import org.mcscanx.enums.SimilarityFileType;
+import org.mcscanx.output.CStyleFormatter;
+import org.mcscanx.output.MsaHtmlWriter;
 
 import java.io.File;
 import java.io.FileWriter;
@@ -51,6 +53,7 @@ public class MCScanX {
     private Map<String, Gene> geneMap;
     private List<BlastRecord> blastRecords;
     private List<Segment> segments;
+    private List<Gene> sortedGenes;
     private boolean pairwiseOnly = false;
     
     public MCScanX() {
@@ -58,6 +61,7 @@ public class MCScanX {
         this.geneMap = new HashMap<>();
         this.blastRecords = new ArrayList<>();
         this.segments = new ArrayList<>();
+        this.sortedGenes = new ArrayList<>();
     }
     
     /**
@@ -85,11 +89,15 @@ public class MCScanX {
 
         System.out.println("Writing output files...");
         long t5 = System.currentTimeMillis();
-        writeOutput(outputOptions);
+        MsaHtmlWriter.Result msaResult = null;
+        if (!pairwiseOnly || outputOptions.isGenerateHtml()) {
+            msaResult = MsaHtmlWriter.build(segments, sortedGenes, geneMap, blastRecords, getBlastRecordCache());
+        }
+        writeOutput(outputOptions, msaResult);
         
         if (!pairwiseOnly) {
             System.out.println("Detecting tandem arrays...");
-            detectAndWriteTandem(outputOptions.getCollinearityFile().replace(".collinearity", ".tandem"));
+            detectAndWriteTandem(outputOptions.getCollinearityFile().replace(".collinearity", ".tandem"), msaResult);
         }
         
         long t6 = System.currentTimeMillis();
@@ -171,6 +179,7 @@ public class MCScanX {
         
         long t6 = System.currentTimeMillis();
         System.out.println("    [TIMING] Similarity file parsing: " + (t6-t5) + "ms");
+        blastRecordCache = null;
     }
     
     private void findSynteny() {
@@ -216,13 +225,11 @@ public class MCScanX {
         PermutationTest.clearCache();
 
         long t3 = System.currentTimeMillis();
-        segments.sort((a, b) -> Double.compare(b.getScore(), a.getScore()));
-
         for (int i = 0; i < segments.size(); i++) {
             segments.get(i).setIndex(i);
         }
         long t4 = System.currentTimeMillis();
-        System.out.println("    [TIMING] Segment sorting: " + (t4-t3) + "ms");
+        System.out.println("    [TIMING] Segment finalization: " + (t4-t3) + "ms");
     }
     
     
@@ -231,8 +238,8 @@ public class MCScanX {
         // Precisely replicate the logic from C++ fill_allg() and geneCmp functions
         // C++: return (a->mol == b->mol && a->mid < b->mid) || a->mol < b->mol || 
         //      (a->mol == b->mol && a->mid == b->mid && a->name.compare(b->name)<0);
-        List<Gene> allGenes = new ArrayList<>(geneMap.values());
-        allGenes.sort((g1, g2) -> {
+        sortedGenes = new ArrayList<>(geneMap.values());
+        sortedGenes.sort((g1, g2) -> {
             String mol1 = g1.getMol();
             String mol2 = g2.getMol();
             int mid1 = g1.getMid();
@@ -252,8 +259,8 @@ public class MCScanX {
         });
         
         // Assign consecutive IDs - fully consistent with C++
-        for (int i = 0; i < allGenes.size(); i++) {
-            allGenes.get(i).setGeneId(i);
+        for (int i = 0; i < sortedGenes.size(); i++) {
+            sortedGenes.get(i).setGeneId(i);
         }
     }
     
@@ -402,7 +409,7 @@ public class MCScanX {
         }
     }
     
-    private void writeOutput(OutputOptions outputOptions) throws IOException {
+    private void writeOutput(OutputOptions outputOptions, MsaHtmlWriter.Result msaResult) throws IOException {
         // Validate and create output directories
         outputOptions.validate();
         outputOptions.createDirectories();
@@ -412,7 +419,7 @@ public class MCScanX {
         
         // Write HTML output if requested
         if (outputOptions.isGenerateHtml()) {
-            writeHtmlOutput(outputOptions.getHtmlDirectory());
+            writeHtmlOutput(outputOptions.getHtmlDirectory(), msaResult);
         }
     }
     
@@ -420,12 +427,12 @@ public class MCScanX {
         try (PrintWriter writer = new PrintWriter(new FileWriter(filename))) {
             // Write header with parameters
             writer.println("############### Parameters ###############");
-            writer.printf("# MATCH_SCORE: %d%n", params.getMatchScore());
-            writer.printf("# MATCH_SIZE: %d%n", params.getMatchSize());
-            writer.printf("# GAP_PENALTY: %d%n", params.getGapPenalty());
-            writer.printf("# OVERLAP_WINDOW: %d%n", params.getOverlapWindow());
-            writer.printf("# E_VALUE: %g%n", params.getEValue());
-            writer.printf("# MAX GAPS: %d%n", params.getMaxGaps());
+            writer.printf(Locale.US, "# MATCH_SCORE: %d%n", params.getMatchScore());
+            writer.printf(Locale.US, "# MATCH_SIZE: %d%n", params.getMatchSize());
+            writer.printf(Locale.US, "# GAP_PENALTY: %d%n", params.getGapPenalty());
+            writer.printf(Locale.US, "# OVERLAP_WINDOW: %d%n", params.getOverlapWindow());
+            writer.printf(Locale.US, "# E_VALUE: %s%n", CStyleFormatter.formatGeneral(params.getEValue()));
+            writer.printf(Locale.US, "# MAX GAPS: %d%n", params.getMaxGaps());
             writer.println("############### Statistics ###############");
             
             // Calculate statistics
@@ -441,14 +448,15 @@ public class MCScanX {
             }
             
             double percentage = (collinearGenes.size() * 100.0) / geneMap.size();
-            writer.printf("# Number of collinear genes: %d, Percentage: %.2f%n", 
+            writer.printf(Locale.US, "# Number of collinear genes: %d, Percentage: %.2f%n",
                          collinearGenes.size(), percentage);
-            writer.printf("# Number of all genes: %d%n", geneMap.size());
+            writer.printf(Locale.US, "# Number of all genes: %d%n", geneMap.size());
             writer.println("##########################################");
             
             for (Segment segment : segments) {
-                writer.printf("## Alignment %d: score=%.1f e_value=%.2e N=%d %s %s%n",
-                    segment.getIndex(), segment.getScore(), segment.getEValue(),
+                writer.printf(Locale.US, "## Alignment %d: score=%s e_value=%s N=%d %s %s%n",
+                    segment.getIndex(), CStyleFormatter.formatFixedOneDecimal(segment.getScore()),
+                    CStyleFormatter.formatGeneral(segment.getEValue(), 2),
                     segment.size(), segment.getMolPair(),
                     segment.isSameStrand() ? "plus" : "minus");
                 
@@ -456,31 +464,17 @@ public class MCScanX {
                     int pairId = segment.getPairIds().get(i);
                     BlastRecord record = findBlastRecordByPairId(pairId);
                     if (record != null) {
-                        writer.printf("  %d-%3d:\t%s\t%s\t%.2e%n",
+                        writer.printf(Locale.US, "%3d-%3d:\t%s\t%s\t%s%n",
                             segment.getIndex(), i, record.getGene1(), 
-                            record.getGene2(), record.getScore());
+                            record.getGene2(), CStyleFormatter.formatPaddedGeneral(record.getScore(), 7, 1));
                     }
                 }
             }
         }
     }
     
-    private void detectAndWriteTandem(String tandemFile) throws IOException {
-        List<String> tandemPairs = new ArrayList<>();
-        
-        // Based on C++ logic in msa.cc mark_tandem()
-        // if (fabs(it8->second.gene_id-it9->second.gene_id)==1 && it8->second.mol==it9->second.mol)
-        
-        for (BlastRecord record : blastRecords) {
-            Gene g1 = geneMap.get(record.getGene1());
-            Gene g2 = geneMap.get(record.getGene2());
-            
-            if (g1 != null && g2 != null && g1.getMol().equals(g2.getMol())) {
-                if (Math.abs(g1.getGeneId() - g2.getGeneId()) == 1) {
-                    tandemPairs.add(g1.getName() + "," + g2.getName());
-                }
-            }
-        }
+    private void detectAndWriteTandem(String tandemFile, MsaHtmlWriter.Result msaResult) throws IOException {
+        List<String> tandemPairs = msaResult != null ? msaResult.getTandemPairs() : new ArrayList<>();
         
         if (!tandemPairs.isEmpty()) {
             try (PrintWriter writer = new PrintWriter(new FileWriter(tandemFile))) {
@@ -492,87 +486,16 @@ public class MCScanX {
         }
     }
     
-    private void writeHtmlOutput(String htmlDirectory) throws IOException {
-        File htmlDir = new File(htmlDirectory);
-        if (!htmlDir.exists()) {
-            htmlDir.mkdirs();
-        }
-
-        // Critical optimization: Pre-build gene-to-segment count mapping
-        // Avoid iterating all segments for each gene (O(genes * segments * pairIds) = 667M operations)
-        long indexStart = System.currentTimeMillis();
-        Map<String, Integer> geneToBlockCount = new HashMap<>();
-        for (Segment segment : segments) {
-            for (int pairId : segment.getPairIds()) {
-                BlastRecord record = findBlastRecordByPairId(pairId);
-                if (record != null) {
-                    geneToBlockCount.put(record.getGene1(),
-                        geneToBlockCount.getOrDefault(record.getGene1(), 0) + 1);
-                    geneToBlockCount.put(record.getGene2(),
-                        geneToBlockCount.getOrDefault(record.getGene2(), 0) + 1);
-                }
-            }
-        }
-        long indexEnd = System.currentTimeMillis();
-        System.out.println("      [TIMING] Building gene-to-block index: " + (indexEnd-indexStart) + "ms");
-
-        Set<String> chromosomes = new HashSet<>();
-        for (Gene gene : geneMap.values()) {
-            chromosomes.add(gene.getMol());
+    private void writeHtmlOutput(String htmlDirectory, MsaHtmlWriter.Result msaResult) throws IOException {
+        if (msaResult == null) {
+            throw new IOException("HTML generation requested without prepared MSA data");
         }
 
         long writeStart = System.currentTimeMillis();
-        for (String chr : chromosomes) {
-            writeChromosomeHtml(htmlDir, chr, geneToBlockCount);
-        }
+        MsaHtmlWriter.writeHtml(htmlDirectory, msaResult, sortedGenes, getBlastRecordCache());
         long writeEnd = System.currentTimeMillis();
         System.out.println("      [TIMING] Writing HTML files: " + (writeEnd-writeStart) + "ms");
-
-        System.out.println("HTML output written to: " + htmlDir.getAbsolutePath());
-    }
-    
-    private void writeChromosomeHtml(File htmlDir, String chromosome, Map<String, Integer> geneToBlockCount) throws IOException {
-        File htmlFile = new File(htmlDir, chromosome + ".html");
-
-        try (PrintWriter writer = new PrintWriter(new FileWriter(htmlFile))) {
-            writer.println("<!DOCTYPE html>");
-            writer.println("<html><head><title>Synteny for " + chromosome + "</title></head>");
-            writer.println("<body>");
-            writer.println("<h1>Syntenic blocks for chromosome " + chromosome + "</h1>");
-            writer.println("<pre>");
-
-            List<Gene> chrGenes = new ArrayList<>();
-            for (Gene gene : geneMap.values()) {
-                if (gene.getMol().equals(chromosome)) {
-                    chrGenes.add(gene);
-                }
-            }
-            chrGenes.sort(Comparator.comparingInt(Gene::getMid));
-
-            for (Gene gene : chrGenes) {
-                // Critical optimization: Direct HashMap lookup, O(1) complexity instead of O(segments * pairIds)
-                int blockCount = geneToBlockCount.getOrDefault(gene.getName(), 0);
-                writer.printf("%d\t%s%n", blockCount, gene.getName());
-            }
-
-            writer.println("</pre>");
-            writer.println("</body></html>");
-        }
-    }
-    
-    private int countBlocksForGene(String geneName) {
-        int count = 0;
-        for (Segment segment : segments) {
-            for (int pairId : segment.getPairIds()) {
-                BlastRecord record = findBlastRecordByPairId(pairId);
-                if (record != null && 
-                    (record.getGene1().equals(geneName) || record.getGene2().equals(geneName))) {
-                    count++;
-                    break;
-                }
-            }
-        }
-        return count;
+        System.out.println("HTML output written to: " + new File(htmlDirectory).getAbsolutePath());
     }
     
     // Cache: pairId -> BlastRecord, avoid O(n) linear search performance issues
@@ -587,6 +510,16 @@ public class MCScanX {
             }
         }
         return blastRecordCache.get(pairId);
+    }
+
+    private Map<Integer, BlastRecord> getBlastRecordCache() {
+        if (blastRecordCache == null) {
+            blastRecordCache = new HashMap<>();
+            for (BlastRecord record : blastRecords) {
+                blastRecordCache.put(record.getPairId(), record);
+            }
+        }
+        return blastRecordCache;
     }
     
     public void setParameters(SyntenyParameters params) {
